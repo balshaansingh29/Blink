@@ -1,6 +1,6 @@
 cask "blink" do
-  version "1.0"
-  sha256 "8b577c7cfd4c91d25536f6c2e70988907caa072938f3f69fbd7f83be5030d542"
+  version "1.1"
+  sha256 "5db004d3025b3edb195a2877796fa54a0765b70e933f06dcc052d6507f21887b"
 
   url "https://github.com/balshaansingh29/Blink/releases/download/v#{version}/Blink-v#{version}.dmg"
   name "Blink"

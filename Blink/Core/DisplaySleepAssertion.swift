@@ -2,12 +2,13 @@
 //  DisplaySleepAssertion.swift
 //  Blink
 //
-//  Two ways to keep the display on:
+//  Ways to keep the Mac and display awake:
 //   • acquire()/release(): hold a PreventUserIdleDisplaySleep assertion
-//     (used by "Continuous" mode).
+//     (used by "Continuous" mode and "Keep Awake" sessions).
+//   • acquireSystem()/releaseSystem(): hold a PreventUserIdleSystemSleep
+//     assertion (optional in "Keep Awake" sessions).
 //   • declareUserActivity(): tell macOS "the user is here", which resets the
-//     idle timer and wakes a dimmed display (used by "Before sleep" mode,
-//     where nothing is held between checks).
+//     idle timer, undims the display, and prevents idle screen saver / lock.
 //
 
 import Foundation
@@ -16,45 +17,85 @@ import IOKit.pwr_mgt
 @MainActor
 final class DisplaySleepAssertion {
     /// Same value as `kIOPMAssertionTypePreventUserIdleDisplaySleep`.
-    private static let assertionType = "PreventUserIdleDisplaySleep" as CFString
-    private static let assertionName = "Blink: user is looking at the screen" as CFString
-    private static let activityName = "Blink: user is looking at the screen (idle timer reset)" as CFString
+    private static let displayAssertionType = "PreventUserIdleDisplaySleep" as CFString
+    /// Same value as `kIOPMAssertionTypePreventUserIdleSystemSleep`.
+    private static let systemAssertionType = "PreventUserIdleSystemSleep" as CFString
 
-    private var assertionID = IOPMAssertionID(0)
+    private static let displayAssertionName = "Blink: keeping display awake" as CFString
+    private static let systemAssertionName = "Blink: keeping system awake" as CFString
+    private static let activityName = "Blink: keeping session active (idle timer reset)" as CFString
+
+    private var displayAssertionID = IOPMAssertionID(0)
+    private var systemAssertionID = IOPMAssertionID(0)
     private var activityAssertionID = IOPMAssertionID(0)
+
     private(set) var isHeld = false
+    private(set) var isSystemHeld = false
 
-    // MARK: Held assertion (Continuous mode)
+    // MARK: Display sleep assertion
 
-    /// Creates the assertion if it isn't already held. Returns whether it is held afterwards.
+    /// Creates the display-sleep assertion if it isn't already held.
     @discardableResult
     func acquire() -> Bool {
         if isHeld { return true }
         var newID = IOPMAssertionID(0)
         let result = IOPMAssertionCreateWithName(
-            Self.assertionType,
+            Self.displayAssertionType,
             IOPMAssertionLevel(kIOPMAssertionLevelOn),
-            Self.assertionName,
+            Self.displayAssertionName,
             &newID
         )
         guard result == kIOReturnSuccess else { return false }
-        assertionID = newID
+        displayAssertionID = newID
         isHeld = true
         return true
     }
 
-    /// Releases the assertion so macOS can dim and sleep the display normally.
+    /// Releases the display-sleep assertion so macOS can dim and sleep the display normally.
     func release() {
         guard isHeld else { return }
-        IOPMAssertionRelease(assertionID)
-        assertionID = IOPMAssertionID(0)
+        IOPMAssertionRelease(displayAssertionID)
+        displayAssertionID = IOPMAssertionID(0)
         isHeld = false
     }
 
-    // MARK: Idle-timer reset (Before sleep mode)
+    // MARK: System sleep assertion
 
-    /// Declares user activity: restarts the display-sleep countdown and
-    /// undims the display if it had started to dim. Holds nothing afterwards.
+    /// Prevents the Mac itself from going to idle sleep (even if the display dims/locks).
+    @discardableResult
+    func acquireSystem() -> Bool {
+        if isSystemHeld { return true }
+        var newID = IOPMAssertionID(0)
+        let result = IOPMAssertionCreateWithName(
+            Self.systemAssertionType,
+            IOPMAssertionLevel(kIOPMAssertionLevelOn),
+            Self.systemAssertionName,
+            &newID
+        )
+        guard result == kIOReturnSuccess else { return false }
+        systemAssertionID = newID
+        isSystemHeld = true
+        return true
+    }
+
+    /// Releases the system-sleep assertion.
+    func releaseSystem() {
+        guard isSystemHeld else { return }
+        IOPMAssertionRelease(systemAssertionID)
+        systemAssertionID = IOPMAssertionID(0)
+        isSystemHeld = false
+    }
+
+    /// Releases all held assertions.
+    func releaseAll() {
+        release()
+        releaseSystem()
+    }
+
+    // MARK: Idle-timer reset
+
+    /// Declares user activity: restarts the display-sleep and idle-lock
+    /// countdown and undims the display if it had started to dim.
     @discardableResult
     func declareUserActivity() -> Bool {
         var id = activityAssertionID

@@ -12,28 +12,38 @@ import SwiftUI
 struct SettingsView: View {
     @Bindable var controller: AttentionController
     @Bindable var updater: AppUpdater
+    @Bindable var environment: AppEnvironment
     var showWelcome: () -> Void
     var showUpdater: (Bool) -> Void
 
     var body: some View {
-        TabView {
+        TabView(selection: $environment.selectedSettingsTab) {
             GeneralTab(controller: controller, showWelcome: showWelcome)
                 .frame(height: 470)
                 .tabItem { Label("General", systemImage: "gearshape") }
+                .tag(SettingsTab.general)
+            KeepAwakeTab(controller: controller)
+                .frame(height: 620)
+                .tabItem { Label("Keep Awake", systemImage: "cup.and.saucer") }
+                .tag(SettingsTab.keepAwake)
             DetectionTab(controller: controller)
                 .frame(height: 640)
                 .tabItem { Label("Detection", systemImage: "eye") }
+                .tag(SettingsTab.detection)
             BatteryTab(controller: controller)
                 .frame(height: 470)
                 .tabItem { Label("Battery", systemImage: "battery.75") }
+                .tag(SettingsTab.battery)
             PrivacyTab(controller: controller)
                 .frame(height: 440)
                 .tabItem { Label("Privacy", systemImage: "hand.raised") }
+                .tag(SettingsTab.privacy)
             AboutTab(updater: updater, showWelcome: showWelcome, showUpdater: showUpdater)
                 .frame(height: 450)
                 .tabItem { Label("About", systemImage: "info.circle") }
+                .tag(SettingsTab.about)
         }
-        .frame(width: 560)
+        .frame(width: 580)
         .onAppear {
             NSApp.activate()
             controller.refreshCameraAuthorization()
@@ -92,6 +102,212 @@ private struct GeneralTab: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+// MARK: - Keep Awake (Caffeine / Amphetamine)
+
+private struct KeepAwakeTab: View {
+    @Bindable var controller: AttentionController
+
+    @State private var customHours = 0
+    @State private var customMinutes = 45
+
+    private var customTotalSeconds: TimeInterval {
+        TimeInterval(customHours * 3600 + customMinutes * 60)
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                HStack(spacing: 12) {
+                    Image(systemName: controller.isKeepAwakeActive ? "cup.and.saucer.fill" : "cup.and.saucer")
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(controller.isKeepAwakeActive ? Color.green : Theme.teal)
+                        .frame(width: 40, height: 40)
+                        .background(
+                            (controller.isKeepAwakeActive ? Color.green : Theme.teal).opacity(0.14),
+                            in: Circle()
+                        )
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(sessionHeadline)
+                            .font(.headline)
+                        Text(sessionSubheadline)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Spacer()
+
+                    if controller.isManualKeepAwakeActive {
+                        Button("Stop") {
+                            controller.stopKeepAwake()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.orange)
+                    } else {
+                        Button("Indefinite") {
+                            controller.startKeepAwakeIndefinitely()
+                        }
+                        .disabled(!controller.hasCompletedOnboarding)
+                    }
+                }
+                .padding(.vertical, 2)
+
+                LabeledContent("Quick timer") {
+                    HStack(spacing: 6) {
+                        ForEach([15, 30, 60, 120, 300], id: \.self) { mins in
+                            Button(mins >= 60 ? "\(mins / 60)h" : "\(mins)m") {
+                                controller.startKeepAwake(for: TimeInterval(mins * 60))
+                            }
+                        }
+                    }
+                    .disabled(!controller.hasCompletedOnboarding)
+                }
+
+                LabeledContent("Custom duration") {
+                    HStack(spacing: 10) {
+                        Stepper("\(customHours) h", value: $customHours, in: 0...12)
+                            .monospacedDigit()
+                            .fixedSize()
+                        Stepper("\(customMinutes) m", value: $customMinutes, in: 0...55, step: 5)
+                            .monospacedDigit()
+                            .fixedSize()
+                        Button("Start") {
+                            controller.startKeepAwake(for: customTotalSeconds)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!controller.hasCompletedOnboarding || customTotalSeconds <= 0)
+                    }
+                }
+            } header: {
+                Text("Manual Session")
+            } footer: {
+                Text("While Keep Awake is active, Blink holds your display awake without using the camera, then returns to Attention Aware when the timer finishes.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
+                Toggle(isOn: $controller.keepAwakePreventScreenLock) {
+                    Text("Disable screen lock & screen saver")
+                    Text("Periodically refreshes system idle activity so macOS won't start the screen saver or lock automatically.")
+                }
+                Toggle(isOn: $controller.keepAwakePreventSystemSleep) {
+                    Text("Also prevent Mac system sleep")
+                    Text("Keeps background downloads, builds, and servers running even if you lock the screen.")
+                }
+                Toggle(isOn: $controller.keepAwakeStopOnLowBattery) {
+                    Text("Stop on low battery (below \(AttentionController.lowBatteryThreshold)%)")
+                    Text("Safety cutoff to prevent draining your battery while unattended.")
+                }
+            } header: {
+                Text("Behavior")
+            }
+
+            Section {
+                Toggle(isOn: $controller.keepAwakeOnACPower) {
+                    Text("While connected to power adapter")
+                    Text("Automatically stay awake whenever your Mac is plugged in.")
+                }
+                Toggle(isOn: $controller.keepAwakeOnExternalDisplay) {
+                    Text("While an external display is connected")
+                    Text("Automatically stay awake whenever a second monitor is attached.")
+                }
+
+                ForEach(controller.keepAwakeTriggerApps) { app in
+                    LabeledContent {
+                        Button(role: .destructive) {
+                            controller.removeTriggerApp(bundleID: app.bundleID)
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Remove \(app.name)")
+                    } label: {
+                        HStack(spacing: 8) {
+                            AppIconBadge(bundleID: app.bundleID)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(app.name)
+                                Text(app.bundleID)
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
+                    }
+                }
+
+                LabeledContent("While an app is running") {
+                    HStack(spacing: 8) {
+                        Menu("Add Running App…") {
+                            let candidates = controller.runningTriggerCandidates
+                            if candidates.isEmpty {
+                                Text("No other running apps available")
+                            } else {
+                                ForEach(candidates) { app in
+                                    Button(app.name) {
+                                        controller.addTriggerApp(app)
+                                    }
+                                }
+                            }
+                        }
+                        .fixedSize()
+
+                        Button("Choose App…") {
+                            controller.chooseTriggerApp()
+                        }
+                    }
+                }
+            } header: {
+                Text("Smart Triggers")
+            } footer: {
+                Text("Smart triggers turn Keep Awake on automatically while any condition matches, with zero camera usage.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear {
+            controller.keepAwakeMonitor.refresh()
+        }
+    }
+
+    private var sessionHeadline: String {
+        switch controller.status {
+        case .keepAwake(.indefinite):
+            return "Keeping Awake (Indefinite)"
+        case .keepAwake(.timed(let remaining)):
+            return "Keeping Awake · \(AttentionController.formatCountdown(remaining)) left"
+        case .keepAwake(.trigger(let reason)):
+            return "Keeping Awake · \(reason)"
+        default:
+            return "Keep Awake Off"
+        }
+    }
+
+    private var sessionSubheadline: String {
+        if controller.isKeepAwakeActive {
+            return controller.detailText ?? "Display sleep disabled. Camera stays off."
+        }
+        return "Disable display sleep and idle screen lock for a set time, indefinitely, or via triggers."
+    }
+}
+
+private struct AppIconBadge: View {
+    let bundleID: String
+
+    var body: some View {
+        if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: appURL.path))
+                .resizable()
+                .frame(width: 22, height: 22)
+        } else {
+            Image(systemName: "app.dashed")
+                .font(.system(size: 16))
+                .foregroundStyle(.secondary)
+                .frame(width: 22, height: 22)
+        }
     }
 }
 

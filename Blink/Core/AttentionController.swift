@@ -5,7 +5,7 @@
 //  The ultra-low-power state machine. All UI-facing state lives here on the main actor.
 //
 //      ┌────────────┐ idle < threshold  ┌──────────────────────────────┐
-//      │ User Active│◀──────────────────│ any state (not paused)       │
+//      │ User Active│◀──────────────────┤ any state (not paused)       │
 //      │ camera OFF │                   └──────────────────────────────┘
 //      │ no assert. │
 //      └─────┬──────┘ idle ≥ threshold
@@ -15,16 +15,17 @@
 //      │ (duty-cyc.)│──── no attention ─▶ if holding: start grace timer;
 //      └────────────┘                       grace expired → release assertion
 //
-//  Two modes:
+//  Modes & Keep Awake:
 //   • Before sleep (default): the camera stays off until shortly before macOS
 //     would dim and sleep the display. One frame is taken; if the user is
 //     looking, the system idle timer is reset (IOPMAssertionDeclareUserActivity),
 //     so the camera light flashes about once per sleep timeout.
 //   • Continuous: the duty-cycled loop above, which holds an assertion.
-//
-//  Paused (setup not finished, manual or timed pause, Low Power Mode,
-//  battery < 20%, camera denied) overrides everything: the camera is stopped
-//  and the assertion released immediately.
+//   • Keep Awake (Caffeine / Amphetamine mode): manually for a set duration /
+//     indefinitely, or automatically via triggers (AC power, external display,
+//     or running apps). Holds display (and optionally system) sleep assertions
+//     and periodically resets idle activity to disable screen lock / screen saver,
+//     with the camera completely off.
 //
 
 import AppKit
@@ -32,6 +33,7 @@ import AVFoundation
 import Foundation
 import Observation
 import ServiceManagement
+import UniformTypeIdentifiers
 
 enum PauseReason: Equatable {
     case setup
@@ -44,9 +46,21 @@ enum PauseReason: Equatable {
     case cameraRestricted
 }
 
+enum KeepAwakeSession: Equatable {
+    case indefinite
+    case timed(until: Date)
+}
+
+enum KeepAwakeStatus: Equatable {
+    case indefinite
+    case timed(remaining: Int)
+    case trigger(String)
+}
+
 enum MonitorStatus: Equatable {
     case starting
     case paused(PauseReason)
+    case keepAwake(KeepAwakeStatus)
     case userActive
     case idleMonitoring
     case polling
@@ -152,6 +166,8 @@ final class AttentionController {
     static let inputCheckInterval: TimeInterval = 2
     /// How often to re-check while paused or while the display is asleep.
     static let pausedCheckInterval: TimeInterval = 5
+    /// How often Keep Awake refreshes user activity to prevent screen saver / idle lock.
+    static let keepAwakeActivityInterval: TimeInterval = 45
 
     static let idleThresholdRange: ClosedRange<Double> = 5...120
     static let pollIntervalRange: ClosedRange<Double> = 2...15
@@ -181,6 +197,14 @@ final class AttentionController {
         static let leadTime = "leadTime"
         static let selectedCamera = "selectedCamera"
         static let sleepOverrideMinutes = "sleepOverrideMinutes"
+
+        // Keep Awake (Caffeine / Amphetamine)
+        static let keepAwakePreventScreenLock = "keepAwake.preventScreenLock"
+        static let keepAwakePreventSystemSleep = "keepAwake.preventSystemSleep"
+        static let keepAwakeStopOnLowBattery = "keepAwake.stopOnLowBattery"
+        static let keepAwakeOnACPower = "keepAwake.onACPower"
+        static let keepAwakeOnExternalDisplay = "keepAwake.onExternalDisplay"
+        static let keepAwakeTriggerApps = "keepAwake.triggerApps"
     }
 
     // MARK: Settings (persisted)
@@ -242,6 +266,59 @@ final class AttentionController {
         didSet { persist(sleepOverrideMinutes, Keys.sleepOverrideMinutes); settingsChanged() }
     }
 
+    // MARK: Keep Awake Settings (persisted)
+
+    /// Periodically declare user activity during Keep Awake so screen saver / idle lock don't engage.
+    var keepAwakePreventScreenLock: Bool {
+        didSet {
+            persist(keepAwakePreventScreenLock, Keys.keepAwakePreventScreenLock)
+            lastKeepAwakeActivityAt = nil
+            settingsChanged()
+        }
+    }
+
+    /// Also hold a PreventUserIdleSystemSleep assertion during Keep Awake sessions.
+    var keepAwakePreventSystemSleep: Bool {
+        didSet {
+            persist(keepAwakePreventSystemSleep, Keys.keepAwakePreventSystemSleep)
+            settingsChanged()
+        }
+    }
+
+    /// Automatically end Keep Awake if battery drops below `lowBatteryThreshold`.
+    var keepAwakeStopOnLowBattery: Bool {
+        didSet {
+            persist(keepAwakeStopOnLowBattery, Keys.keepAwakeStopOnLowBattery)
+            settingsChanged()
+        }
+    }
+
+    /// Smart trigger: stay awake automatically whenever the Mac is on AC power.
+    var keepAwakeOnACPower: Bool {
+        didSet {
+            persist(keepAwakeOnACPower, Keys.keepAwakeOnACPower)
+            settingsChanged()
+        }
+    }
+
+    /// Smart trigger: stay awake automatically whenever an external monitor is connected.
+    var keepAwakeOnExternalDisplay: Bool {
+        didSet {
+            persist(keepAwakeOnExternalDisplay, Keys.keepAwakeOnExternalDisplay)
+            settingsChanged()
+        }
+    }
+
+    /// Smart trigger: stay awake automatically whenever any of these apps are running.
+    var keepAwakeTriggerApps: [TriggerApp] {
+        didSet {
+            if let encoded = try? JSONEncoder().encode(keepAwakeTriggerApps) {
+                persist(encoded, Keys.keepAwakeTriggerApps)
+            }
+            settingsChanged()
+        }
+    }
+
     /// Monitoring (and the camera permission prompt) waits until onboarding is done.
     private(set) var hasCompletedOnboarding: Bool
 
@@ -253,12 +330,14 @@ final class AttentionController {
     private(set) var power: PowerState
     private(set) var lastCheckSummary: String? = nil
     private(set) var pausedUntil: Date? = nil
+    private(set) var manualKeepAwake: KeepAwakeSession? = nil
     private(set) var launchAtLogin: Bool
     private(set) var launchAtLoginError: String? = nil
     /// Minutes until display sleep as reported by macOS (0 = never, nil = couldn't read).
     private(set) var detectedSleepMinutes: Int? = nil
     private(set) var hasReadSleepSetting = false
     let cameraCatalog = CameraCatalog()
+    let keepAwakeMonitor = KeepAwakeEnvironmentMonitor()
 
     // Today's stats (kept in memory only).
     private(set) var checksToday = 0
@@ -280,6 +359,7 @@ final class AttentionController {
     @ObservationIgnored private var lastDeclaredAt: TimeInterval? = nil
     @ObservationIgnored private var lastWindowCheckAt: TimeInterval? = nil
     @ObservationIgnored private var windowChecks = 0
+    @ObservationIgnored private var lastKeepAwakeActivityAt: TimeInterval? = nil
 
     // MARK: Init
 
@@ -297,6 +377,11 @@ final class AttentionController {
             Keys.leadTime: 30.0,
             Keys.selectedCamera: Self.automaticCamera,
             Keys.sleepOverrideMinutes: 0,
+            Keys.keepAwakePreventScreenLock: true,
+            Keys.keepAwakePreventSystemSleep: false,
+            Keys.keepAwakeStopOnLowBattery: true,
+            Keys.keepAwakeOnACPower: false,
+            Keys.keepAwakeOnExternalDisplay: false,
         ])
         isEnabled = defaults.bool(forKey: Keys.enabled)
         idleThreshold = Self.clamp(defaults.double(forKey: Keys.idleThreshold), to: Self.idleThresholdRange)
@@ -309,12 +394,28 @@ final class AttentionController {
         leadTime = Self.clamp(defaults.double(forKey: Keys.leadTime), to: Self.leadTimeRange)
         selectedCameraID = defaults.string(forKey: Keys.selectedCamera) ?? Self.automaticCamera
         sleepOverrideMinutes = defaults.integer(forKey: Keys.sleepOverrideMinutes)
+
+        keepAwakePreventScreenLock = defaults.bool(forKey: Keys.keepAwakePreventScreenLock)
+        keepAwakePreventSystemSleep = defaults.bool(forKey: Keys.keepAwakePreventSystemSleep)
+        keepAwakeStopOnLowBattery = defaults.bool(forKey: Keys.keepAwakeStopOnLowBattery)
+        keepAwakeOnACPower = defaults.bool(forKey: Keys.keepAwakeOnACPower)
+        keepAwakeOnExternalDisplay = defaults.bool(forKey: Keys.keepAwakeOnExternalDisplay)
+        if let rawApps = defaults.data(forKey: Keys.keepAwakeTriggerApps),
+           let decodedApps = try? JSONDecoder().decode([TriggerApp].self, from: rawApps) {
+            keepAwakeTriggerApps = decodedApps
+        } else {
+            keepAwakeTriggerApps = []
+        }
+
         cameraAuthorization = AVCaptureDevice.authorizationStatus(for: .video)
         power = PowerState.current()
         launchAtLogin = SMAppService.mainApp.status == .enabled
 
         powerMonitor.onChange = { [weak self] newState in
             self?.powerChanged(newState)
+        }
+        keepAwakeMonitor.onChange = { [weak self] in
+            self?.settingsChanged()
         }
 
         startLoop()
@@ -323,8 +424,34 @@ final class AttentionController {
     // MARK: Derived UI state
 
     var menuBarSymbol: String {
+        if case .keepAwake = status { return "cup.and.saucer.fill" }
         if case .paused = status { return "eye.slash" }
         return isHoldingDisplayAwake ? "eye.fill" : "eye"
+    }
+
+    var isKeepAwakeActive: Bool {
+        if case .keepAwake = status { return true }
+        return false
+    }
+
+    var isManualKeepAwakeActive: Bool { manualKeepAwake != nil }
+
+    var activeKeepAwakeTriggerReason: String? {
+        if keepAwakeOnACPower && !power.isOnBattery {
+            return "On AC power"
+        }
+        if keepAwakeOnExternalDisplay && keepAwakeMonitor.hasExternalDisplay {
+            return "External display connected"
+        }
+        if let app = keepAwakeMonitor.matchingApp(for: keepAwakeTriggerApps) {
+            return "\(app.name) running"
+        }
+        return nil
+    }
+
+    var runningTriggerCandidates: [TriggerApp] {
+        let existing = Set(keepAwakeTriggerApps.map(\.bundleID))
+        return keepAwakeMonitor.runningApps.filter { !existing.contains($0.bundleID) }
     }
 
     /// Short human status, e.g. "Attention Confirmed".
@@ -339,6 +466,9 @@ final class AttentionController {
         case .paused(.lowBattery(let percent)): return "Paused - Low Battery (\(percent)%)"
         case .paused(.cameraDenied): return "Paused - Camera Access Denied"
         case .paused(.cameraRestricted): return "Paused - Camera Restricted"
+        case .keepAwake(.indefinite): return "Keeping Awake (Indefinite)"
+        case .keepAwake(.timed(let remaining)): return "Keeping Awake (\(Self.formatCountdown(remaining)) left)"
+        case .keepAwake(.trigger(let reason)): return "Keeping Awake (\(reason))"
         case .userActive: return "User Active (Input)"
         case .idleMonitoring: return "Idle Monitoring"
         case .polling: return "Polling Camera"
@@ -359,6 +489,11 @@ final class AttentionController {
 
     var detailText: String? {
         switch status {
+        case .keepAwake:
+            var parts = ["Display sleep"]
+            if keepAwakePreventScreenLock { parts.append("screen lock") }
+            if keepAwakePreventSystemSleep { parts.append("system sleep") }
+            return "\(parts.joined(separator: " & ")) disabled. Camera stays off."
         case .cameraUnavailable(let reason): return reason
         case .userActive:
             return detectionMode == .continuous
@@ -381,6 +516,7 @@ final class AttentionController {
         switch status {
         case .paused(.cameraDenied), .paused(.cameraRestricted), .paused(.setup), .cameraUnavailable(_): return .warning
         case .paused: return .paused
+        case .keepAwake: return .holding
         default: return isHoldingDisplayAwake ? .holding : .monitoring
         }
     }
@@ -451,6 +587,7 @@ final class AttentionController {
     /// For views: re-read the setting (and the camera list) when a window opens.
     func refreshEnvironment() {
         cameraCatalog.refresh()
+        keepAwakeMonitor.refresh()
         Task { [weak self] in
             await self?.refreshDisplaySleepSetting()
         }
@@ -466,6 +603,7 @@ final class AttentionController {
     }
 
     func pause(for duration: TimeInterval) {
+        manualKeepAwake = nil
         pausedUntil = Date().addingTimeInterval(duration)
         settingsChanged()
     }
@@ -473,6 +611,57 @@ final class AttentionController {
     func resume() {
         pausedUntil = nil
         if isEnabled { settingsChanged() } else { isEnabled = true }
+    }
+
+    // MARK: Keep Awake Actions
+
+    func startKeepAwakeIndefinitely() {
+        pausedUntil = nil
+        lastKeepAwakeActivityAt = nil
+        manualKeepAwake = .indefinite
+        settingsChanged()
+    }
+
+    func startKeepAwake(for duration: TimeInterval) {
+        guard duration > 0 else { return }
+        pausedUntil = nil
+        lastKeepAwakeActivityAt = nil
+        manualKeepAwake = .timed(until: Date().addingTimeInterval(duration))
+        settingsChanged()
+    }
+
+    func stopKeepAwake() {
+        manualKeepAwake = nil
+        lastKeepAwakeActivityAt = nil
+        releaseHold()
+        settingsChanged()
+    }
+
+    func addTriggerApp(_ app: TriggerApp) {
+        guard !keepAwakeTriggerApps.contains(where: { $0.bundleID == app.bundleID }) else { return }
+        keepAwakeTriggerApps.append(app)
+        keepAwakeTriggerApps.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    func removeTriggerApp(bundleID: String) {
+        keepAwakeTriggerApps.removeAll { $0.bundleID == bundleID }
+    }
+
+    func chooseTriggerApp() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose an Application"
+        panel.message = "Blink will keep your display and screen lock disabled while this app is running."
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let bundle = Bundle(url: url), let bundleID = bundle.bundleIdentifier else { return }
+        let name = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+            ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
+            ?? url.deletingPathExtension().lastPathComponent
+        addTriggerApp(TriggerApp(bundleID: bundleID, name: name))
     }
 
     func completeOnboarding() {
@@ -523,7 +712,7 @@ final class AttentionController {
     // MARK: State machine loop
 
     private func settingsChanged() {
-        if let reason = currentPauseReason() {
+        if currentActiveKeepAwake() == nil, let reason = currentPauseReason() {
             enterPaused(reason)
         }
         // Coalesce rapid changes (e.g. dragging a slider) into one loop restart.
@@ -564,14 +753,46 @@ final class AttentionController {
         rollStatsIfNewDay()
         let authorization = AVCaptureDevice.authorizationStatus(for: .video)
         if authorization != cameraAuthorization { cameraAuthorization = authorization }
+
         if let until = pausedUntil, Date() >= until {
             pausedUntil = nil
         }
-        if hasCompletedOnboarding && isEnabled && cameraAuthorization == .notDetermined {
+        if case .timed(let until) = manualKeepAwake, Date() >= until {
+            manualKeepAwake = nil
+            lastKeepAwakeActivityAt = nil
+            releaseHold()
+        }
+
+        if !hasCompletedOnboarding {
+            enterPaused(.setup)
+            return Self.pausedCheckInterval
+        }
+
+        // Low-battery safety cutoff applies to Keep Awake too if enabled.
+        if let lowBatteryReason = lowBatterySafeguardReason() {
+            if manualKeepAwake != nil {
+                manualKeepAwake = nil
+                lastKeepAwakeActivityAt = nil
+            }
+            enterPaused(lowBatteryReason)
+            return Self.pausedCheckInterval
+        }
+
+        // Keep Awake mode (Caffeine / Amphetamine): takes priority over Attention Aware
+        // and keeps the camera completely off.
+        if let activeKeepAwake = currentActiveKeepAwake() {
+            return tickKeepAwake(activeKeepAwake)
+        }
+
+        // Leaving Keep Awake mode: make sure any system sleep assertion is released.
+        assertion.releaseSystem()
+        lastKeepAwakeActivityAt = nil
+
+        if isEnabled && cameraAuthorization == .notDetermined {
             requestCameraAccess()
         }
 
-        // 0. Safeguards: setup, manual or timed pause, power, permissions.
+        // 0. Safeguards: manual or timed pause, power, permissions.
         if let reason = currentPauseReason() {
             enterPaused(reason)
             if let until = pausedUntil {
@@ -618,6 +839,9 @@ final class AttentionController {
 
             // State may have changed while the camera was running.
             if Task.isCancelled { return 0 }
+            if currentActiveKeepAwake() != nil {
+                return 0.1
+            }
             if let reason = currentPauseReason() {
                 enterPaused(reason)
                 return Self.pausedCheckInterval
@@ -629,6 +853,101 @@ final class AttentionController {
         }
 
         return nextDelay(at: Self.uptime())
+    }
+
+    // MARK: Keep Awake tick
+
+    private enum ActiveKeepAwakeSource {
+        case indefinite
+        case timed(Date)
+        case trigger(String)
+    }
+
+    private func currentActiveKeepAwake() -> ActiveKeepAwakeSource? {
+        if let manual = manualKeepAwake {
+            switch manual {
+            case .indefinite:
+                return .indefinite
+            case .timed(let until) where Date() < until:
+                return .timed(until)
+            case .timed:
+                return nil
+            }
+        }
+        if let triggerReason = activeKeepAwakeTriggerReason {
+            return .trigger(triggerReason)
+        }
+        return nil
+    }
+
+    private func lowBatterySafeguardReason() -> PauseReason? {
+        guard keepAwakeStopOnLowBattery,
+              power.isOnBattery,
+              let percent = power.batteryPercent,
+              percent < Self.lowBatteryThreshold
+        else { return nil }
+        return .lowBattery(percent: percent)
+    }
+
+    private func tickKeepAwake(_ source: ActiveKeepAwakeSource) -> TimeInterval {
+        sampler.cancelInFlight()
+        resetSleepWindow()
+        lastPollAt = nil
+        graceStartedAt = nil
+
+        if SessionState.isScreenLocked() {
+            // If user manually locked the screen, stop asserting display wake,
+            // but keep system sleep prevented if requested (e.g., long downloads).
+            assertion.release()
+            if holdStartedAt != nil {
+                heldSecondsToday += Self.uptime() - (holdStartedAt ?? Self.uptime())
+                holdStartedAt = nil
+            }
+            isHoldingDisplayAwake = false
+            if keepAwakePreventSystemSleep {
+                assertion.acquireSystem()
+            } else {
+                assertion.releaseSystem()
+            }
+            setStatus(.screenLocked)
+            return Self.inputCheckInterval
+        }
+
+        _ = beginHold()
+        if keepAwakePreventSystemSleep {
+            assertion.acquireSystem()
+        } else {
+            assertion.releaseSystem()
+        }
+
+        let now = Self.uptime()
+        var nextActivityDelay = Self.watchPollCap
+        if keepAwakePreventScreenLock {
+            let sinceActivity = lastKeepAwakeActivityAt.map { now - $0 } ?? .infinity
+            if sinceActivity >= Self.keepAwakeActivityInterval {
+                assertion.declareUserActivity()
+                lastKeepAwakeActivityAt = now
+                nextActivityDelay = Self.keepAwakeActivityInterval
+            } else {
+                nextActivityDelay = max(1, Self.keepAwakeActivityInterval - sinceActivity)
+            }
+        }
+
+        switch source {
+        case .indefinite:
+            setStatus(.keepAwake(.indefinite))
+            return min(nextActivityDelay, Self.watchPollCap)
+
+        case .timed(let until):
+            let remaining = max(1, Int(until.timeIntervalSinceNow.rounded(.up)))
+            setStatus(.keepAwake(.timed(remaining: remaining)))
+            let uiRefreshCap: TimeInterval = remaining <= 90 ? 1 : 15
+            return max(0.5, min(nextActivityDelay, min(uiRefreshCap, until.timeIntervalSinceNow)))
+
+        case .trigger(let reason):
+            setStatus(.keepAwake(.trigger(reason)))
+            return min(nextActivityDelay, Self.watchPollCap)
+        }
     }
 
     // MARK: Before-sleep mode
@@ -686,6 +1005,9 @@ final class AttentionController {
         let result = await sampler.check(cameraID: resolvedCameraID)
 
         if Task.isCancelled { return 0 }
+        if currentActiveKeepAwake() != nil {
+            return 0.1
+        }
         if let reason = currentPauseReason() {
             enterPaused(reason)
             return Self.pausedCheckInterval
@@ -756,6 +1078,19 @@ final class AttentionController {
         return rest == 0 ? "\(minutes) min" : "\(minutes) min \(rest) s"
     }
 
+    static func formatCountdown(_ seconds: Int) -> String {
+        if seconds >= 3600 {
+            let hours = seconds / 3600
+            let mins = (seconds % 3600) / 60
+            return mins > 0 ? "\(hours)h \(mins)m" : "\(hours)h"
+        }
+        if seconds >= 60 {
+            let mins = (seconds + 59) / 60
+            return "\(mins)m"
+        }
+        return "\(seconds)s"
+    }
+
     private func handle(_ result: AttentionCheckResult, at now: TimeInterval) {
         switch result {
         case .attention(let yaw, let pitch):
@@ -813,7 +1148,7 @@ final class AttentionController {
             return
         }
         switch status {
-        case .starting, .userActive, .paused, .displayAsleep, .screenLocked, .polling:
+        case .starting, .userActive, .paused, .displayAsleep, .screenLocked, .polling, .keepAwake:
             setStatus(isHoldingDisplayAwake ? .attentionConfirmed : .idleMonitoring)
         default:
             break   // keep showing the last poll result
@@ -870,7 +1205,7 @@ final class AttentionController {
     }
 
     private func releaseHold() {
-        assertion.release()
+        assertion.releaseAll()
         if let started = holdStartedAt {
             heldSecondsToday += Self.uptime() - started
             holdStartedAt = nil
