@@ -3,7 +3,8 @@
 A macOS menu bar utility that keeps your display awake **only while you're looking at it**, like Face ID "Attention Aware" on iPhone. The camera is never touched while you're typing or using the mouse, and by default it is only used **once, just before your display would sleep**, so the camera's green light flashes about once per sleep timeout instead of constantly.
 
 - macOS 14 Sonoma or later · Xcode 16+ · Swift 6 language mode, strict concurrency
-- No Dock icon (`LSUIElement`), App Sandbox + camera entitlement, ad-hoc signed
+- No Dock icon (`LSUIElement`), Hardened Runtime + camera entitlement, ad-hoc signed
+- Built-in in-app auto-updater powered by GitHub Releases (with SHA-256 verification and automatic relaunch)
 
 ## Build & run
 
@@ -19,9 +20,9 @@ Or open `Blink.xcodeproj` in Xcode and press ⌘R. The project uses Xcode 16 syn
 
 **First launch** opens a five-step welcome guide: Welcome → How it works → Camera access (with a camera picker when more than one is connected) → When should Blink look? (Before sleep / Continuous, battery options) → You're all set (menu bar legend, Open at login). Blink does nothing, and never asks for the camera, until you finish it. You can reopen it any time from the menu or Settings.
 
-**The menu** (click the eye): live status, today's stats, Attention Aware toggle (⌘E), Pause For 15 min / 1 h / 3 h, Check Mode, Detection Style presets (Continuous only), Camera, Disable on Battery, Settings… (⌘,), Welcome Guide, Quit (⌘Q).
+**The menu** (click the eye): live status, today's stats, Attention Aware toggle (⌘E), Pause For 15 min / 1 h / 3 h, Check Mode, Detection Style presets (Continuous only), Camera, Disable on Battery, Settings… (⌘,), Check for Updates…, Welcome Guide, Quit (⌘Q).
 
-**Settings** has five tabs: General (live status card, pause, open at login), Detection (mode, timing, camera; presets and sliders in Continuous), Battery (Disable on battery, low-battery auto-pause, live charge), Privacy (camera access and how it's used), About.
+**Settings** has five tabs: General (live status card, pause, open at login), Detection (mode, timing, camera; presets and sliders in Continuous), Battery (Disable on battery, low-battery auto-pause, live charge), Privacy (camera access and how it's used), About (version info and automatic software updates).
 
 ## Modes and the camera light
 
@@ -70,19 +71,20 @@ Menu bar icon: `eye.fill` means holding the display awake; `eye` means monitorin
 
 ## Concurrency model
 
-- `AttentionController` and `DisplaySleepAssertion`, `PowerMonitor`: `@MainActor`. All UI state lives in an `@Observable` controller, and the state machine is one main-actor `Task` loop.
+- `AttentionController`, `AppUpdater`, `DisplaySleepAssertion`, and `PowerMonitor`: `@MainActor`. All UI state lives in `@Observable` controllers, and the state machine is one main-actor `Task` loop.
 - `CameraSampler`: all AVFoundation and Vision work runs on one private serial `DispatchQueue` (`.utility`). Sample buffers arrive on a second serial queue so the work queue can block waiting for one frame. The main actor only ever `await`s a `Sendable` `AttentionCheckResult`, and no pixel buffers cross actors.
-- The two classes that touch AVFoundation are `@unchecked Sendable`. Their mutable state is protected by `NSLock`, or confined to the work queue.
+- The two classes that touch AVFoundation (and `UpdateDownloader` for `URLSessionDownloadDelegate`) are `@unchecked Sendable`. Their mutable state is protected by `NSLock`, or confined to the work queue.
 
 ## Project layout
 
 ```
 Blink.xcodeproj/        project (objectVersion 77) + shared scheme
 Config/Info.plist                LSUIElement, NSCameraUsageDescription
-Config/Blink.entitlements  app-sandbox, device.camera
+Config/Blink.entitlements        Hardened Runtime device.camera
 Blink/App/BlinkApp.swift               MenuBarExtra (.menu) + Settings scene
-Blink/App/AppEnvironment.swift         shared controller, onboarding window, AppDelegate
+Blink/App/AppEnvironment.swift         shared controller & updater, windows, AppDelegate
 Blink/Core/AttentionController.swift   state machine
+Blink/Core/AppUpdater.swift            GitHub Releases auto-updater
 Blink/Core/CameraSampler.swift         one-shot capture + Vision
 Blink/Core/CameraCatalog.swift         built-in / external / Continuity cameras
 Blink/Core/DisplaySleepSettings.swift  reads the system display-sleep time (pmset)
@@ -92,6 +94,7 @@ Blink/Core/InputIdleMonitor.swift      CG idle time, lock & display state
 Blink/Views/MenuBarMenu.swift          dropdown menu
 Blink/Views/SettingsView.swift         tabbed Settings window
 Blink/Views/OnboardingView.swift       first-launch welcome guide
+Blink/Views/UpdateView.swift           software update window
 Blink/Views/Components.swift           theme, eye mark, preset cards, shared rows
 Blink/Assets.xcassets                  app icon + accent colour
 build.sh                         xcodebuild + zero-warning gate

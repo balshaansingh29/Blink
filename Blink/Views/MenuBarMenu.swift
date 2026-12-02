@@ -10,7 +10,9 @@ import SwiftUI
 
 struct MenuBarMenu: View {
     @Bindable var controller: AttentionController
+    var updater: AppUpdater
     var showWelcome: () -> Void
+    var showUpdater: (Bool) -> Void
 
     @Environment(\.openSettings) private var openSettings
 
@@ -118,6 +120,14 @@ struct MenuBarMenu: View {
 
         Divider()
 
+        if let release = updater.availableRelease {
+            Button {
+                showUpdater(false)
+            } label: {
+                Label("Update Available (v\(release.version))…", systemImage: "arrow.down.circle.fill")
+            }
+        }
+
         Button {
             // Menu bar–only apps must activate themselves first, otherwise the
             // Settings window opens behind other apps.
@@ -127,6 +137,12 @@ struct MenuBarMenu: View {
             Label("Settings…", systemImage: "gearshape")
         }
         .keyboardShortcut(",")
+
+        Button {
+            showUpdater(true)
+        } label: {
+            Label("Check for Updates…", systemImage: "arrow.triangle.2.circlepath")
+        }
 
         Button {
             showWelcome()

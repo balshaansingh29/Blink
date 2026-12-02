@@ -11,7 +11,9 @@ import SwiftUI
 
 struct SettingsView: View {
     @Bindable var controller: AttentionController
+    @Bindable var updater: AppUpdater
     var showWelcome: () -> Void
+    var showUpdater: (Bool) -> Void
 
     var body: some View {
         TabView {
@@ -27,8 +29,8 @@ struct SettingsView: View {
             PrivacyTab(controller: controller)
                 .frame(height: 440)
                 .tabItem { Label("Privacy", systemImage: "hand.raised") }
-            AboutTab(showWelcome: showWelcome)
-                .frame(height: 360)
+            AboutTab(updater: updater, showWelcome: showWelcome, showUpdater: showUpdater)
+                .frame(height: 450)
                 .tabItem { Label("About", systemImage: "info.circle") }
         }
         .frame(width: 560)
@@ -326,26 +328,81 @@ private struct PrivacyRow: View {
 // MARK: - About
 
 private struct AboutTab: View {
+    @Bindable var updater: AppUpdater
     var showWelcome: () -> Void
+    var showUpdater: (Bool) -> Void
 
     var body: some View {
-        VStack(spacing: 14) {
-            Spacer()
-            BlinkEyeMark(size: 84)
-            Text("Blink")
-                .font(.system(size: 26, weight: .bold, design: .rounded))
-            Text("Version \(version)")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-            Text("Attention-aware display sleep for your Mac.\nOn-device, private and ultra-low power.")
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
-            Button("Show Welcome Guide…", action: showWelcome)
-                .padding(.top, 6)
-            Spacer()
+        Form {
+            Section {
+                VStack(spacing: 10) {
+                    BlinkEyeMark(size: 72)
+                    Text("Blink")
+                        .font(.system(size: 24, weight: .bold, design: .rounded))
+                    Text("Version \(version)")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    Text("Attention-aware display sleep for your Mac.\nOn-device, private and ultra-low power.")
+                        .multilineTextAlignment(.center)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+            }
+
+            Section("Software Updates") {
+                LabeledContent {
+                    if let release = updater.availableRelease {
+                        Button("Update to v\(release.version)…") {
+                            showUpdater(false)
+                        }
+                        .buttonStyle(.borderedProminent)
+                    } else {
+                        Button("Check for Updates…") {
+                            showUpdater(true)
+                        }
+                    }
+                } label: {
+                    Text(updateStatusTitle)
+                    Text(updateStatusSubtitle)
+                }
+
+                Toggle("Check for updates automatically", isOn: $updater.autoCheckEnabled)
+            }
+
+            Section {
+                LabeledContent("Welcome guide") {
+                    Button("Show Welcome Guide…", action: showWelcome)
+                }
+            }
         }
-        .frame(maxWidth: .infinity)
-        .padding()
+        .formStyle(.grouped)
+    }
+
+    private var updateStatusTitle: String {
+        switch updater.state {
+        case .checking: return "Checking for updates…"
+        case .available(let release): return "Blink \(release.version) available"
+        case .downloading(_, let progress): return "Downloading update (\(Int((progress * 100).rounded()))%)…"
+        case .verifying: return "Verifying update…"
+        case .installing: return "Installing update…"
+        case .upToDate: return "Blink is up to date"
+        case .error: return "Update check failed"
+        case .idle: return "GitHub Releases"
+        }
+    }
+
+    private var updateStatusSubtitle: String {
+        switch updater.state {
+        case .error(let message):
+            return message
+        default:
+            if let last = updater.lastCheckedAt {
+                return "Last checked \(last.formatted(date: .abbreviated, time: .shortened))."
+            }
+            return "Checks GitHub for new versions and installs in place."
+        }
     }
 
     private var version: String {

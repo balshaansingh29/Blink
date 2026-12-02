@@ -16,9 +16,12 @@ struct BlinkApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MenuBarMenu(controller: environment.controller) {
-                environment.showOnboarding()
-            }
+            MenuBarMenu(
+                controller: environment.controller,
+                updater: environment.updater,
+                showWelcome: { environment.showOnboarding() },
+                showUpdater: { checkNow in environment.showUpdater(checkNow: checkNow) }
+            )
         } label: {
             Image(systemName: environment.controller.menuBarSymbol)
                 .accessibilityLabel("Blink")
@@ -26,9 +29,12 @@ struct BlinkApp: App {
         .menuBarExtraStyle(.menu)
 
         Settings {
-            SettingsView(controller: environment.controller) {
-                environment.showOnboarding()
-            }
+            SettingsView(
+                controller: environment.controller,
+                updater: environment.updater,
+                showWelcome: { environment.showOnboarding() },
+                showUpdater: { checkNow in environment.showUpdater(checkNow: checkNow) }
+            )
         }
         .windowResizability(.contentSize)
     }
