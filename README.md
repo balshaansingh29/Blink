@@ -2,11 +2,11 @@
 
 <img src="assets/blink-logo.png" width="128" height="128" alt="Blink App Icon" />
 
-# Blink
+# 👀 Blink
 
-### *Keep your Mac's display awake **only while you're looking at it** — like Face ID Attention Aware on iPhone.*
+### *Keep your Mac's display awake **only while you're looking at it** — just like Face ID Attention Aware on iPhone.* ✨
 
-Native macOS menu bar utility • On-device Apple Vision • Ultra-low power • Zero third-party dependencies
+🪶 Native macOS menu bar app • 🧠 On-device Apple Vision • 🔋 Ultra-low power • 🔒 100% private
 
 <p>
   <a href="https://github.com/balshaansingh29/Blink/releases/latest">
@@ -17,27 +17,29 @@ Native macOS menu bar utility • On-device Apple Vision • Ultra-low power •
   <img src="https://img.shields.io/badge/Updates-In--App%20Auto--Install-34C759?style=for-the-badge" alt="In-App Auto-Updater" />
 </p>
 
-[Download v1.0](https://github.com/balshaansingh29/Blink/releases/latest) • [Terminal Install](#terminal-install) • [Features](#features) • [Modes & Camera Light](#modes-and-the-camera-light) • [How It Works](#how-it-works) • [Build from Source](#build-from-source)
+**[⬇️ Download v1.0](https://github.com/balshaansingh29/Blink/releases/latest)** • **[⚡ Terminal Install](#-terminal-install)** • **[✨ Features](#-features)** • **[💡 Modes & Camera Light](#-modes-and-the-camera-light)** • **[🔧 How It Works](#-how-it-works)** • **[🔨 Build from Source](#-build-from-source)**
 
 </div>
 
 ---
 
-## Overview
+## 👋 Meet Blink
 
-Traditional "keep awake" utilities force your display to stay on indefinitely — even after you walk away. **Blink** replaces blind timers with lightweight, on-device attention awareness:
+Ever been deep into reading an article, recipe, or sheet music on your Mac — only for the screen to suddenly dim and go black? Traditional "keep awake" apps leave your screen burning all day even after you walk away.
 
-- **Zero camera use while you type or move the mouse.** CoreGraphics input-idle monitoring keeps the camera completely off whenever you're actively using your Mac.
-- **One glance before sleep (default).** In **Before sleep** mode, Blink stays dark until shortly before macOS would dim and sleep the display, captures a single low-resolution frame, and immediately shuts off the camera — so the hardware camera light only flashes about once per sleep timeout.
-- **Private & local by design.** Attention detection runs entirely on-device using Apple's Vision framework (`VNDetectFaceRectanglesRequest`). Frames are analyzed in memory and never saved, recorded, or transmitted.
+**Blink** solves this gracefully:
+
+- ⌨️ **Hands busy? Camera stays off.** While you're typing or moving the mouse, Blink never touches the camera.
+- 🌙 **One quick glance before sleep (default).** In **Before sleep** mode, Blink waits quietly until right before your Mac would dim and sleep, takes a single tiny frame, and turns the camera straight back off — so the green camera light flashes only about once per sleep timeout!
+- 🔐 **Private to the core.** Everything runs locally on your Mac with Apple's Vision framework (`VNDetectFaceRectanglesRequest`). No photos or video are ever saved, recorded, or sent anywhere.
 
 ---
 
-## Terminal Install
+## ⚡ Terminal Install
 
 **Requirements:** macOS 14 Sonoma or later (Apple Silicon & Intel)
 
-### Option 1: One-Line Installer *(Recommended — No Homebrew Needed)*
+### 🚀 Option 1: One-Line Installer *(Recommended — No Homebrew Needed)*
 
 Downloads the latest DMG from GitHub Releases, verifies its SHA-256 checksum, installs `Blink.app` into `/Applications`, and clears Gatekeeper quarantine automatically:
 
@@ -45,17 +47,17 @@ Downloads the latest DMG from GitHub Releases, verifies its SHA-256 checksum, in
 curl -fsSL https://raw.githubusercontent.com/balshaansingh29/Blink/main/Scripts/install.sh | bash
 ```
 
-### Option 2: Homebrew Cask *(One-Liner)*
+### 🍺 Option 2: Homebrew Cask *(One-Liner)*
 
-Installs the pre-built release via [`balshaansingh29/homebrew-tap`](https://github.com/balshaansingh29/homebrew-tap) without quarantine prompts:
+Installs the pre-built release via [`balshaansingh29/homebrew-tap`](https://github.com/balshaansingh29/homebrew-tap) with zero quarantine hassle:
 
 ```bash
 brew tap balshaansingh29/tap && brew install --cask --no-quarantine balshaansingh29/tap/blink
 ```
 
-### Option 3: Build & Install from Source
+### 🧑‍💻 Option 3: Build & Install from Source
 
-Clones the repo, compiles the Release binary with Xcode 16+ (Swift 6 strict concurrency), installs to `/Applications`, and launches Blink:
+Clones the repository, compiles the Release binary with Xcode 16+ (Swift 6 strict concurrency), installs to `/Applications`, and launches Blink:
 
 ```bash
 git clone https://github.com/balshaansingh29/Blink.git && cd Blink && xcodebuild -project Blink.xcodeproj -scheme Blink -configuration Release -destination 'platform=macOS' -derivedDataPath build clean build && ditto build/Build/Products/Release/Blink.app /Applications/Blink.app && open /Applications/Blink.app
@@ -63,85 +65,85 @@ git clone https://github.com/balshaansingh29/Blink.git && cd Blink && xcodebuild
 
 ---
 
-## Manual Download
+## 📦 Manual Download
 
-1. Download [**Blink-v1.0.dmg**](https://github.com/balshaansingh29/Blink/releases/download/v1.0/Blink-v1.0.dmg) (or [**Blink-v1.0.zip**](https://github.com/balshaansingh29/Blink/releases/download/v1.0/Blink-v1.0.zip)) from [GitHub Releases](https://github.com/balshaansingh29/Blink/releases/latest).
-2. Open the `.dmg` and drag **Blink.app** into **Applications**.
-3. Launch **Blink** and complete the five-step Welcome Guide.
+1. Grab [**Blink-v1.0.dmg**](https://github.com/balshaansingh29/Blink/releases/download/v1.0/Blink-v1.0.dmg) (or [**Blink-v1.0.zip**](https://github.com/balshaansingh29/Blink/releases/download/v1.0/Blink-v1.0.zip)) from [GitHub Releases](https://github.com/balshaansingh29/Blink/releases/latest).
+2. Open the `.dmg` and drag **Blink.app** into your **Applications** folder.
+3. Launch **Blink** and sail through the friendly five-step Welcome Guide. 🎉
 
 > [!NOTE]
-> **First-launch Gatekeeper prompt (manual download only):** Releases are ad-hoc signed. If macOS displays a warning after downloading manually via browser, right-click **Blink.app** → **Open** (or allow it in **System Settings → Privacy & Security**), or run:
+> **First-launch Gatekeeper prompt (manual browser download only):** Releases are ad-hoc signed. If macOS asks on first launch, right-click **Blink.app** → **Open** (or click **Open Anyway** in **System Settings → Privacy & Security**), or run:
 > ```bash
 > xattr -dr com.apple.quarantine /Applications/Blink.app
 > ```
 
-### Built-In Auto-Updater
+### 🔄 Built-In Auto-Updater
 
-Blink checks GitHub Releases automatically on launch (and periodically in the background), verifies the downloaded package's **SHA-256** digest, installs the new bundle in place, and relaunches seamlessly. You can also check manually anytime via **Check for Updates…** in the menu bar or **Settings → About**.
+Blink checks GitHub Releases automatically on launch (and periodically in the background), verifies the **SHA-256** checksum, swaps the app bundle in place, and relaunches itself cleanly. You can also check anytime from **Check for Updates…** in the menu bar or **Settings → About**.
 
 ---
 
-## Features
+## ✨ Features
 
-| Area | Details |
+| Feature | What It Does |
 |---|---|
-| **Menu Bar Utility** | Runs quietly in the menu bar (`LSUIElement`, no Dock icon) with status-aware eye icons: `eye.fill` (holding display awake), `eye` (monitoring), `eye.slash` (paused). |
-| **Five-Step Onboarding** | Guided setup (*Welcome → How it works → Camera access → When should Blink look? → Ready*). Blink never touches the camera until onboarding is finished. |
-| **Camera Picker** | **Automatic** follows `AVCaptureDevice.systemPreferredCamera` (seamlessly switching to an external display webcam when the lid is closed or a Continuity Camera iPhone), or pin a specific camera. |
-| **Power Safeguards** | Event-driven monitoring (`IOPSNotificationCreateRunLoopSource` + `NSProcessInfoPowerStateDidChange`) automatically pauses in Low Power Mode, on battery below 20%, on screen lock, or optionally whenever unplugged. |
-| **Tabbed Settings** | **General** (live status card, quick pause, Open at login), **Detection** (mode, timing, camera), **Battery**, **Privacy**, and **About** (auto-updater controls). |
-| **Quick Controls** | Global menu actions for Attention Aware (`⌘E`), Pause For `15 min / 1 h / 3 h`, Check Mode, Detection Style presets, Camera selection, Settings (`⌘,`), and Check for Updates. |
+| 👁️ **Menu Bar Native** | Lives quietly in your menu bar (`LSUIElement`, no Dock clutter) with at-a-glance icons: `eye.fill` (keeping screen awake), `eye` (watching), `eye.slash` (paused). |
+| 🧭 **5-Step Welcome Guide** | Walks you through setup (*Welcome → How it works → Camera access → When should Blink look? → Ready*). Blink never requests the camera until you complete it. |
+| 📷 **Smart Camera Picker** | **Automatic** follows `AVCaptureDevice.systemPreferredCamera` (seamlessly switching to an external display webcam when your lid is closed or a Continuity Camera iPhone), or lock to any camera. |
+| 🔋 **Battery Safeguards** | Automatically pauses in Low Power Mode, below 20% battery, when the screen is locked, or optionally whenever unplugged — and resumes automatically on AC power. |
+| ⚙️ **Tabbed Settings** | Clean native tabs for **General** (live status card, quick pause, Open at login), **Detection**, **Battery**, **Privacy**, and **About** (auto-updater). |
+| ⏱️ **Quick Controls** | Menu shortcuts for **Attention Aware** (`⌘E`), **Pause For** (`15 min / 1 h / 3 h`), **Check Mode**, **Detection Style**, **Camera**, **Settings** (`⌘,`), and **Check for Updates…**. |
 
 ---
 
-## Modes and the Camera Light
+## 💡 Modes and the Camera Light
 
-Every camera check briefly illuminates the Mac's hardware camera indicator light, so Blink provides two modes (configurable in **Settings › Detection** or the menu's **Check Mode**):
+Every camera check briefly lights up your Mac's camera indicator LED, so Blink lets you choose how often it peeks (**Settings › Detection** or the menu's **Check Mode**):
 
-| | Before sleep *(Default)* | Continuous |
+| | 🌙 Before sleep *(Default)* | ⚡ Continuous |
 |---|---|---|
-| **Camera usage** | Stays off until ~30 s (adjustable, 15–90 s) before macOS would dim and sleep the display, then captures one frame (plus a second check if no face is found). | Captures one frame every few seconds (default 4 s) once you've been idle for 20 s. |
-| **Display wake mechanism** | Calls `IOPMAssertionDeclareUserActivity`, restarting the system idle timer and undimming the display without holding an assertion between checks. | Holds `PreventUserIdleDisplaySleep` while attention is confirmed, releasing after the look-away grace period (default 8 s). |
-| **Camera indicator light** | Flashes roughly once per display sleep timeout. | Flashes on each polling interval while idle. |
-| **Best for** | Everyday reading and minimal camera-light distraction. | Rapid response with **Relaxed**, **Balanced**, or **Responsive** presets. |
+| **When it checks** | Stays off until ~30 s (adjustable, 15–90 s) before macOS would dim and sleep the display, then takes one frame (plus a second check if no face is seen). | Takes one frame every few seconds (default 4 s) once you've been idle for 20 s. |
+| **How it keeps the screen on** | Calls `IOPMAssertionDeclareUserActivity` to reset the system idle timer and undim the display — holding nothing between checks. | Holds `PreventUserIdleDisplaySleep` while you're looking, releasing after the look-away grace period (default 8 s). |
+| **Camera light** | Flashes roughly once per display sleep timeout. | Flashes on each polling interval while idle. |
+| **Best for** | Everyday reading with minimal camera-light flashes. | Fast reaction with **Relaxed**, **Balanced**, or **Responsive** presets. |
 
-**Before-sleep behavior:**
-- Reads the active display-sleep timeout from `pmset -g` (which differs on battery vs. AC power), refreshing every 5 minutes and on power source changes. If unreadable, Blink assumes 2 minutes (or lets you override it in Settings).
-- Skips camera checks automatically if display sleep is set to **Never** or another app (video player, presentation) is already holding the display awake.
-- Increase **Check before sleep** in Settings if your screen dims slightly before Blink checks.
-
----
-
-## Choosing a Camera
-
-In **Settings › Detection › Camera** (or the menu bar **Camera** submenu):
-
-- **Automatic** tracks `AVCaptureDevice.systemPreferredCamera`, adapting when you close your MacBook lid with an external monitor or use a nearby iPhone via Continuity Camera.
-- You can explicitly lock Blink to the built-in camera, a specific external USB/Studio Display webcam, or an iPhone.
-- External cameras and Continuity Cameras receive a longer warm-up window (`0.8 s` vs. `0.35 s`) so exposure settles before capture.
+**Good to know for Before-sleep mode:**
+- Blink reads your active display-sleep timeout from `pmset -g` (which differs on battery vs. power adapter) and refreshes it every 5 minutes and on power changes. If macOS won't report it, Blink safely assumes 2 minutes (or lets you override it in Settings).
+- If display sleep is set to **Never** or another app (like a video player or presentation) is already holding the screen awake, Blink keeps the camera completely off.
+- If your screen starts dimming just before Blink checks, bump up **Check before sleep** in Settings.
 
 ---
 
-## How It Works
+## 📷 Choosing a Camera
 
-| Step | Framework | Behaviour |
+Head to **Settings › Detection › Camera** (or the **Camera** submenu in the menu bar):
+
+- ✨ **Automatic** follows `AVCaptureDevice.systemPreferredCamera`, so it adapts automatically when you close your MacBook lid at a desk monitor or use an iPhone via Continuity Camera.
+- 🎯 Prefer one specific camera? Pick your built-in FaceTime camera, an external USB/Studio Display webcam, or your iPhone explicitly.
+- ⏱️ External webcams and Continuity Cameras get a slightly longer warm-up (`0.8 s` vs. `0.35 s`) so exposure settles nicely before capture.
+
+---
+
+## 🔧 How It Works
+
+| Step | Framework | What Happens |
 |---|---|---|
 | **A. Input idle** | `CoreGraphics` | Reads `CGEventSource.secondsSinceLastEventType(.combinedSessionState, …)` across keyboard, mouse, drag, and scroll events. Below threshold, camera stays off with zero assertions. |
-| **B. Camera check** | `AVFoundation` | Builds an ephemeral `AVCaptureSession` (`.low` preset, falling back to `vga640x480`), warms up exposure (~350 ms), grabs one `CMSampleBuffer`, stops, and tears down the session. |
-| **C. Attention** | `Vision` | Runs `VNDetectFaceRectanglesRequest` (rev 3) on a private serial utility queue. Confirms attention when `|yaw| ≤ 0.45 rad` (~25°) and `|pitch| ≤ 0.5 rad`. |
-| **D. Display wake** | `IOKit` | Uses `IOPMAssertionDeclareUserActivity` (*Before sleep*) or `PreventUserIdleDisplaySleep` (*Continuous*), failing safe on errors so the display can still sleep. |
-| **E. Safeguards** | `IOKit.ps`, `ProcessInfo` | Suspends immediately on Low Power Mode, battery `< 20%`, optional battery-only pause, screen lock, or display sleep, and resumes automatically when conditions clear. |
+| **B. Camera check** | `AVFoundation` | Spins up a lightweight `AVCaptureSession` (`.low` preset, falling back to `vga640x480`), warms up exposure (~350 ms), grabs one `CMSampleBuffer`, and tears down immediately. |
+| **C. Attention** | `Vision` | Runs `VNDetectFaceRectanglesRequest` (rev 3) on a private serial utility queue. Confirms attention when `\|yaw\| ≤ 0.45 rad` (~25°) and `\|pitch\| ≤ 0.5 rad`. |
+| **D. Display wake** | `IOKit` | Uses `IOPMAssertionDeclareUserActivity` (*Before sleep*) or `PreventUserIdleDisplaySleep` (*Continuous*), failing safe on errors so your Mac can always sleep. |
+| **E. Safeguards** | `IOKit.ps`, `ProcessInfo` | Pauses immediately on Low Power Mode, battery `< 20%`, optional battery-only pause, screen lock, or display sleep — and resumes automatically when conditions clear. |
 
-### Architecture & Concurrency
+### 🧠 Architecture & Concurrency
 
-- **Strict Swift 6 concurrency:** `SWIFT_STRICT_CONCURRENCY=complete` and `SWIFT_TREAT_WARNINGS_AS_ERRORS=YES`.
+- **Strict Swift 6 concurrency:** Built with `SWIFT_STRICT_CONCURRENCY=complete` and `SWIFT_TREAT_WARNINGS_AS_ERRORS=YES`.
 - **`@MainActor` state:** [`AttentionController`](Blink/Core/AttentionController.swift), [`AppUpdater`](Blink/Core/AppUpdater.swift), [`DisplaySleepAssertion`](Blink/Core/DisplaySleepAssertion.swift), and [`PowerMonitor`](Blink/Core/PowerMonitor.swift) drive `@Observable` UI state.
 - **Off-main capture pipeline:** [`CameraSampler`](Blink/Core/CameraSampler.swift) isolates all `AVFoundation` and `Vision` work on private serial queues; only `Sendable` [`AttentionCheckResult`](Blink/Core/CameraSampler.swift) values cross back to the main actor.
-- **Power efficiency:** The state machine sleeps until the next meaningful deadline (up to 30 s in Before-sleep mode) instead of fixed-rate polling, coalesces rapid slider edits, and respects Reduce Motion.
+- **Battery-first loop:** The state machine sleeps until the next meaningful deadline (up to 30 s in Before-sleep mode) instead of polling at a fixed rate, coalesces rapid slider edits, and respects Reduce Motion.
 
 ---
 
-## Build from Source
+## 🔨 Build from Source
 
 **Requirements:** macOS 14+ · Xcode 16+
 
@@ -153,11 +155,11 @@ cd Blink
 open build/Build/Products/Release/Blink.app
 ```
 
-Or open `Blink.xcodeproj` in Xcode and press **⌘R**. The project uses Xcode 16 synchronized folders (`PBXFileSystemSynchronizedRootGroup`), so files added under `Blink/` are picked up automatically.
+Or open `Blink.xcodeproj` in Xcode and hit **⌘R**. The project uses Xcode 16 synchronized folders (`PBXFileSystemSynchronizedRootGroup`), so any `.swift` file added under `Blink/` is picked up automatically.
 
 ---
 
-## Project Layout
+## 📁 Project Layout
 
 ```text
 Blink/
