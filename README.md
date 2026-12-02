@@ -17,7 +17,7 @@ Native macOS menu bar utility • On-device Apple Vision • Ultra-low power •
   <img src="https://img.shields.io/badge/Updates-In--App%20Auto--Install-34C759?style=for-the-badge" alt="In-App Auto-Updater" />
 </p>
 
-[Download v1.0](https://github.com/balshaansingh29/Blink/releases/latest) • [Features](#features) • [Modes & Camera Light](#modes-and-the-camera-light) • [How It Works](#how-it-works) • [Build from Source](#build-from-source) • [Project Layout](#project-layout)
+[Download v1.0](https://github.com/balshaansingh29/Blink/releases/latest) • [Terminal Install](#terminal-install) • [Features](#features) • [Modes & Camera Light](#modes-and-the-camera-light) • [How It Works](#how-it-works) • [Build from Source](#build-from-source)
 
 </div>
 
@@ -33,16 +33,44 @@ Traditional "keep awake" utilities force your display to stay on indefinitely �
 
 ---
 
-## Download & Install
+## Terminal Install
 
 **Requirements:** macOS 14 Sonoma or later (Apple Silicon & Intel)
+
+### Option 1: One-Line Installer *(Recommended — No Homebrew Needed)*
+
+Downloads the latest DMG from GitHub Releases, verifies its SHA-256 checksum, installs `Blink.app` into `/Applications`, and clears Gatekeeper quarantine automatically:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/balshaansingh29/Blink/main/Scripts/install.sh | bash
+```
+
+### Option 2: Homebrew Cask *(One-Liner)*
+
+Installs the pre-built release via [`balshaansingh29/homebrew-tap`](https://github.com/balshaansingh29/homebrew-tap) without quarantine prompts:
+
+```bash
+brew tap balshaansingh29/tap && brew install --cask --no-quarantine balshaansingh29/tap/blink
+```
+
+### Option 3: Build & Install from Source
+
+Clones the repo, compiles the Release binary with Xcode 16+ (Swift 6 strict concurrency), installs to `/Applications`, and launches Blink:
+
+```bash
+git clone https://github.com/balshaansingh29/Blink.git && cd Blink && xcodebuild -project Blink.xcodeproj -scheme Blink -configuration Release -destination 'platform=macOS' -derivedDataPath build clean build && ditto build/Build/Products/Release/Blink.app /Applications/Blink.app && open /Applications/Blink.app
+```
+
+---
+
+## Manual Download
 
 1. Download [**Blink-v1.0.dmg**](https://github.com/balshaansingh29/Blink/releases/download/v1.0/Blink-v1.0.dmg) (or [**Blink-v1.0.zip**](https://github.com/balshaansingh29/Blink/releases/download/v1.0/Blink-v1.0.zip)) from [GitHub Releases](https://github.com/balshaansingh29/Blink/releases/latest).
 2. Open the `.dmg` and drag **Blink.app** into **Applications**.
 3. Launch **Blink** and complete the five-step Welcome Guide.
 
 > [!NOTE]
-> **First-launch Gatekeeper prompt:** Releases are ad-hoc signed. If macOS displays a warning on first launch, right-click **Blink.app** → **Open** (or allow it in **System Settings → Privacy & Security**), or run:
+> **First-launch Gatekeeper prompt (manual download only):** Releases are ad-hoc signed. If macOS displays a warning after downloading manually via browser, right-click **Blink.app** → **Open** (or allow it in **System Settings → Privacy & Security**), or run:
 > ```bash
 > xattr -dr com.apple.quarantine /Applications/Blink.app
 > ```
@@ -135,6 +163,10 @@ Or open `Blink.xcodeproj` in Xcode and press **⌘R**. The project uses Xcode 16
 Blink/
 ├── assets/
 │   └── blink-logo.png                 # App logo used in README
+├── Casks/
+│   └── blink.rb                       # Homebrew Cask definition
+├── Scripts/
+│   └── install.sh                     # One-line curl terminal installer
 ├── Blink.xcodeproj/                   # Xcode 16+ project (objectVersion 77) + shared scheme
 ├── Config/
 │   ├── Info.plist                     # LSUIElement, NSCameraUsageDescription
@@ -159,6 +191,6 @@ Blink/
 │   │   ├── UpdateView.swift           # In-app software update window
 │   │   └── Components.swift           # Theme, animated eye mark, cards, shared controls
 │   └── Assets.xcassets/               # AppIcon + AccentColor
-├── build.sh                           # CleanRelease / Debug xcodebuild script
+├── build.sh                           # Release / Debug xcodebuild script
 └── README.md
 ```
