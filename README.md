@@ -17,7 +17,7 @@
   <img src="https://img.shields.io/badge/Updates-In--App%20Auto--Install-34C759?style=for-the-badge" alt="In-App Auto-Updater" />
 </p>
 
-**[⬇️ Download v1.1](https://github.com/balshaansingh29/Blink/releases/latest)** • **[⚡ Terminal Install](#-terminal-install)** • **[✨ Features](#-features)** • **[💡 Modes & Camera Light](#-modes-and-the-camera-light)** • **[🔧 How It Works](#-how-it-works)** • **[🔨 Build from Source](#-build-from-source)**
+**[⬇️ Download v1.1.1](https://github.com/balshaansingh29/Blink/releases/latest)** • **[⚡ Terminal Install](#-terminal-install)** • **[✨ Features](#-features)** • **[💡 Modes & Camera Light](#-modes-and-the-camera-light)** • **[🔧 How It Works](#-how-it-works)** • **[🔨 Build from Source](#-build-from-source)**
 
 </div>
 
@@ -68,7 +68,7 @@ git clone https://github.com/balshaansingh29/Blink.git && cd Blink && xcodebuild
 
 ## 📦 Manual Download
 
-1. Grab [**Blink-v1.1.dmg**](https://github.com/balshaansingh29/Blink/releases/download/v1.1/Blink-v1.1.dmg) (or [**Blink-v1.1.zip**](https://github.com/balshaansingh29/Blink/releases/download/v1.1/Blink-v1.1.zip)) from [GitHub Releases](https://github.com/balshaansingh29/Blink/releases/latest).
+1. Grab [**Blink-v1.1.1.dmg**](https://github.com/balshaansingh29/Blink/releases/download/v1.1.1/Blink-v1.1.1.dmg) (or [**Blink-v1.1.1.zip**](https://github.com/balshaansingh29/Blink/releases/download/v1.1.1/Blink-v1.1.1.zip)) from [GitHub Releases](https://github.com/balshaansingh29/Blink/releases/latest).
 2. Open the `.dmg` and drag **Blink.app** into your **Applications** folder.
 3. Launch **Blink** and sail through the friendly five-step Welcome Guide. 🎉
 
@@ -94,13 +94,13 @@ Blink checks GitHub Releases automatically on launch (and periodically in the ba
 | 📷 **Smart Camera Picker** | **Automatic** follows `AVCaptureDevice.systemPreferredCamera` (seamlessly switching to an external display webcam when your lid is closed or a Continuity Camera iPhone), or lock to any camera. |
 | 🔋 **Battery Safeguards** | Automatically pauses in Low Power Mode, below 20% battery, when the screen is locked, or optionally whenever unplugged — and resumes automatically on AC power. |
 | ⚙️ **Tabbed Settings** | Clean native tabs for **General** (live status card, quick pause, Open at login), **Keep Awake**, **Detection**, **Battery**, **Privacy**, and **About** (auto-updater). |
-| ⏱️ **Quick Controls** | Menu shortcuts for **Keep Awake For** / **Stop Keeping Awake** (`⌘K`), **Attention Aware** (`⌘E`), **Pause For** (`15 min / 1 h / 3 h`), **Check Mode**, **Detection Style**, **Camera**, **Settings** (`⌘,`), and **Check for Updates…**. |
+| ⏱️ **Quick Controls** | Menu shortcuts for **Keep Awake For** / **Stop Keeping Awake** (`⌘K`), **Enable Attention Aware** (`⌘E`), **Pause For** (`15 min / 1 h / 3 h`), **Mode**, **Camera**, **Settings** (`⌘,`), and **Check for Updates…**. |
 
 ---
 
 ## 💡 Modes and the Camera Light
 
-Every camera check briefly lights up your Mac's camera indicator LED, so Blink lets you choose how often it peeks (**Settings › Detection** or the menu's **Check Mode**):
+Every camera check briefly lights up your Mac's camera indicator LED, so Blink lets you choose how often it peeks (**Settings › Detection** or the menu's **Mode**):
 
 | | 🌙 Before sleep *(Default)* | ⚡ Continuous |
 |---|---|---|
