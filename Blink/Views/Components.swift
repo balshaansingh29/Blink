@@ -74,35 +74,76 @@ struct StatusCard: View {
     let controller: AttentionController
 
     var body: some View {
-        HStack(spacing: 14) {
-            ZStack {
-                Circle()
-                    .fill(controller.statusKind.color.opacity(0.15))
-                Image(systemName: controller.menuBarSymbol)
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(controller.statusKind.color)
-                    .contentTransition(.symbolEffect(.replace))
-            }
-            .frame(width: 48, height: 48)
+        let mood = controller.menuMood
 
-            VStack(alignment: .leading, spacing: 3) {
-                Text(controller.statusTitle)
-                    .font(.headline)
-                if let detail = controller.detailText {
-                    Text(detail)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 14) {
+                let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
+                shape
+                    .fill(mood.accentGradient)
+                    .overlay(shape.strokeBorder(Color.white.opacity(0.22), lineWidth: 0.75))
+                    .overlay {
+                        Image(systemName: mood.symbol)
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .contentTransition(.symbolEffect(.replace))
+                    }
+                    .frame(width: 48, height: 48)
+                    .shadow(color: mood.badgeShadow.opacity(0.25), radius: 6, y: 2)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(mood.headline)
+                            .font(.headline)
+                        if let value = mood.badgeValue {
+                            Text(value)
+                                .font(.caption.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(mood.accentColor)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(mood.accentColor.opacity(0.14), in: Capsule())
+                        }
+                    }
+                    Text(mood.subtitle)
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                    Text(controller.todaySummary)
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
                 }
-                Text(controller.todaySummary)
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
+
+            if let progress = mood.progress {
+                MoodProgressBar(progress: progress, gradient: mood.accentGradient, height: 4)
+            }
         }
         .padding(.vertical, 4)
         .animation(.snappy, value: controller.menuBarSymbol)
         .accessibilityElement(children: .combine)
+    }
+}
+
+struct MoodProgressBar: View {
+    let progress: Double
+    let gradient: LinearGradient
+    var height: CGFloat = 3.5
+
+    var body: some View {
+        let clamped = min(1, max(0, progress))
+        Capsule()
+            .fill(Color.primary.opacity(0.08))
+            .frame(height: height)
+            .overlay(alignment: .leading) {
+                GeometryReader { proxy in
+                    Capsule()
+                        .fill(gradient)
+                        .frame(width: max(4, proxy.size.width * clamped))
+                }
+            }
+            .clipShape(Capsule())
+            .animation(.easeOut(duration: 0.25), value: clamped)
     }
 }
 

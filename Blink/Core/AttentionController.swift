@@ -48,7 +48,7 @@ enum PauseReason: Equatable {
 
 enum KeepAwakeSession: Equatable {
     case indefinite
-    case timed(until: Date)
+    case timed(until: Date, totalDuration: TimeInterval)
 }
 
 enum KeepAwakeStatus: Equatable {
@@ -67,6 +67,8 @@ enum MonitorStatus: Equatable {
     case attentionConfirmed
     case gracePeriod(remaining: Int)
     case noAttention
+    case tooDark
+    case cameraInUse
     case displayAsleep
     case screenLocked
     case cameraUnavailable(String)
@@ -74,6 +76,42 @@ enum MonitorStatus: Equatable {
     case watching(checkIn: Int)
     case sleepSettingOff
     case heldByOtherApp
+
+    /// Coarse identity that omits 1-second timer countdown changes so card-wide
+    /// structural spring animations don't re-run on every countdown tick.
+    var animationCategory: String {
+        switch self {
+        case .starting: return "starting"
+        case .paused(let reason):
+            switch reason {
+            case .setup: return "paused.setup"
+            case .manual: return "paused.manual"
+            case .timed: return "paused.timed"
+            case .onBattery: return "paused.onBattery"
+            case .lowPowerMode: return "paused.lowPower"
+            case .lowBattery: return "paused.lowBattery"
+            case .cameraDenied: return "paused.cameraDenied"
+            case .cameraRestricted: return "paused.cameraRestricted"
+            }
+        case .keepAwake(.indefinite): return "keepAwake.indefinite"
+        case .keepAwake(.timed): return "keepAwake.timed"
+        case .keepAwake(.trigger(let reason)): return "keepAwake.trigger.\(reason)"
+        case .userActive: return "userActive"
+        case .idleMonitoring: return "idleMonitoring"
+        case .polling: return "polling"
+        case .attentionConfirmed: return "attentionConfirmed"
+        case .gracePeriod: return "gracePeriod"
+        case .noAttention: return "noAttention"
+        case .tooDark: return "tooDark"
+        case .cameraInUse: return "cameraInUse"
+        case .displayAsleep: return "displayAsleep"
+        case .screenLocked: return "screenLocked"
+        case .cameraUnavailable: return "cameraUnavailable"
+        case .watching: return "watching"
+        case .sleepSettingOff: return "sleepSettingOff"
+        case .heldByOtherApp: return "heldByOtherApp"
+        }
+    }
 }
 
 /// Broad category of the current status, used for colour and iconography.
@@ -82,6 +120,143 @@ enum StatusKind {
     case monitoring   // running, camera mostly off
     case paused
     case warning
+}
+
+enum MenuBarIconStyle: String, CaseIterable, Identifiable {
+    case dynamic, eye, cup
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .dynamic: return "Dynamic (Eye / Cup)"
+        case .eye: return "Always Eye"
+        case .cup: return "Always Cup"
+        }
+    }
+}
+
+enum MascotMood: Equatable, Sendable {
+    case peekingCheck
+    case happyConfirmed
+    case noAttention
+    case tooDark
+    case caffeinated(String?)
+    case sleepyZzz
+    case curiousPeek
+    case waving
+
+    var title: String {
+        switch self {
+        case .peekingCheck: return "Peeking…"
+        case .happyConfirmed: return "Gotcha!"
+        case .noAttention: return "Hello?"
+        case .tooDark: return "Too dark"
+        case .caffeinated(let badge): return badge.map { "Wired · \($0)" } ?? "Caffeinated!"
+        case .sleepyZzz: return "Zzz…"
+        case .curiousPeek: return "Watching"
+        case .waving: return "Hey there!"
+        }
+    }
+}
+
+enum MascotCharacter: String, CaseIterable, Identifiable, Sendable {
+    case blinky
+    case mochi
+    case pip
+    case boba
+    case astro
+
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .blinky: return "Blinky"
+        case .mochi: return "Mochi"
+        case .pip: return "Pip"
+        case .boba: return "Boba"
+        case .astro: return "Astro"
+        }
+    }
+
+    var tagline: String {
+        switch self {
+        case .blinky: return "Notch Bot"
+        case .mochi: return "Notch Cat"
+        case .pip: return "Night Owl"
+        case .boba: return "Cozy Ghost"
+        case .astro: return "Pixel Visor"
+        }
+    }
+
+    var accentPreviewColor: String {
+        switch self {
+        case .blinky: return "teal"
+        case .mochi: return "pink"
+        case .pip: return "amber"
+        case .boba: return "mint"
+        case .astro: return "indigo"
+        }
+    }
+}
+
+struct MascotCue: Equatable, Sendable {
+    let id: UUID
+    let character: MascotCharacter
+    let mood: MascotMood
+    let duration: TimeInterval
+    let isPreview: Bool
+
+    init(
+        character: MascotCharacter,
+        mood: MascotMood,
+        duration: TimeInterval = 2.2,
+        isPreview: Bool = false
+    ) {
+        self.id = UUID()
+        self.character = character
+        self.mood = mood
+        self.duration = duration
+        self.isPreview = isPreview
+    }
+}
+
+enum HeadPoseTolerance: String, CaseIterable, Identifiable {
+    case strict, standard, wide
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .strict: return "Strict (±25°)"
+        case .standard: return "Standard (±37°)"
+        case .wide: return "Wide (±49°)"
+        }
+    }
+
+    var shortTitle: String {
+        switch self {
+        case .strict: return "Strict"
+        case .standard: return "Standard"
+        case .wide: return "Wide"
+        }
+    }
+
+    var maxYaw: Double {
+        switch self {
+        case .strict: return 0.44
+        case .standard: return CameraSampler.maxYaw
+        case .wide: return 0.86
+        }
+    }
+
+    var maxPitch: Double {
+        switch self {
+        case .strict: return 0.52
+        case .standard: return CameraSampler.maxPitch
+        case .wide: return 0.95
+        }
+    }
 }
 
 /// One-tap timing presets shown in onboarding and Settings.
@@ -168,6 +343,8 @@ final class AttentionController {
     static let pausedCheckInterval: TimeInterval = 5
     /// How often Keep Awake refreshes user activity to prevent screen saver / idle lock.
     static let keepAwakeActivityInterval: TimeInterval = 45
+    /// Default Smart Trigger snooze duration from the menu.
+    static let triggerSnoozeDuration: TimeInterval = 60 * 60
 
     static let idleThresholdRange: ClosedRange<Double> = 5...120
     static let pollIntervalRange: ClosedRange<Double> = 2...15
@@ -197,6 +374,19 @@ final class AttentionController {
         static let leadTime = "leadTime"
         static let selectedCamera = "selectedCamera"
         static let sleepOverrideMinutes = "sleepOverrideMinutes"
+        static let headPoseTolerance = "headPoseTolerance"
+
+        // Menu bar UI preferences
+        static let menuBarIconStyle = "ui.menuBarIconStyle"
+        static let showMenuBarCountdown = "ui.showMenuBarCountdown"
+        static let rightClickTogglesKeepAwake = "ui.rightClickTogglesKeepAwake"
+        static let showNotchMascot = "ui.showNotchMascot"
+        static let selectedMascot = "ui.selectedMascot"
+
+        // Daily stats persistence
+        static let statsDayTimestamp = "stats.dayTimestamp"
+        static let statsChecksToday = "stats.checksToday"
+        static let statsHeldSecondsToday = "stats.heldSecondsToday"
 
         // Keep Awake (Caffeine / Amphetamine)
         static let keepAwakePreventScreenLock = "keepAwake.preventScreenLock"
@@ -266,6 +456,38 @@ final class AttentionController {
         didSet { persist(sleepOverrideMinutes, Keys.sleepOverrideMinutes); settingsChanged() }
     }
 
+    /// Allowed yaw/pitch head angle tolerance for confirming attention.
+    var headPoseTolerance: HeadPoseTolerance {
+        didSet { persist(headPoseTolerance.rawValue, Keys.headPoseTolerance) }
+    }
+
+    // MARK: Menu Bar Preferences (persisted)
+
+    var menuBarIconStyle: MenuBarIconStyle {
+        didSet { persist(menuBarIconStyle.rawValue, Keys.menuBarIconStyle) }
+    }
+
+    var showMenuBarCountdown: Bool {
+        didSet { persist(showMenuBarCountdown, Keys.showMenuBarCountdown) }
+    }
+
+    var rightClickTogglesKeepAwake: Bool {
+        didSet { persist(rightClickTogglesKeepAwake, Keys.rightClickTogglesKeepAwake) }
+    }
+
+    var showNotchMascot: Bool {
+        didSet {
+            persist(showNotchMascot, Keys.showNotchMascot)
+            if !showNotchMascot { mascotCue = nil }
+        }
+    }
+
+    var selectedMascot: MascotCharacter {
+        didSet {
+            persist(selectedMascot.rawValue, Keys.selectedMascot)
+        }
+    }
+
     // MARK: Keep Awake Settings (persisted)
 
     /// Periodically declare user activity during Keep Awake so screen saver / idle lock don't engage.
@@ -331,6 +553,8 @@ final class AttentionController {
     private(set) var lastCheckSummary: String? = nil
     private(set) var pausedUntil: Date? = nil
     private(set) var manualKeepAwake: KeepAwakeSession? = nil
+    private(set) var triggerSnoozedUntil: Date? = nil
+    private(set) var mascotCue: MascotCue? = nil
     private(set) var launchAtLogin: Bool
     private(set) var launchAtLoginError: String? = nil
     /// Minutes until display sleep as reported by macOS (0 = never, nil = couldn't read).
@@ -339,7 +563,7 @@ final class AttentionController {
     let cameraCatalog = CameraCatalog()
     let keepAwakeMonitor = KeepAwakeEnvironmentMonitor()
 
-    // Today's stats (kept in memory only).
+    // Today's stats (persisted in UserDefaults per calendar day).
     private(set) var checksToday = 0
     private(set) var heldSecondsToday: TimeInterval = 0
 
@@ -349,7 +573,10 @@ final class AttentionController {
     private let sampler = CameraSampler()
     private let powerMonitor = PowerMonitor()
     @ObservationIgnored private var loopTask: Task<Void, Never>? = nil
+    @ObservationIgnored private var ambientTask: Task<Void, Never>? = nil
     @ObservationIgnored private var restartTask: Task<Void, Never>? = nil
+    @ObservationIgnored private var ambientCycleCount = 0
+    @ObservationIgnored private var lastMascotAt: TimeInterval? = nil
     @ObservationIgnored private var lastPollAt: TimeInterval? = nil
     @ObservationIgnored private var graceStartedAt: TimeInterval? = nil
     @ObservationIgnored private var holdStartedAt: TimeInterval? = nil
@@ -360,6 +587,7 @@ final class AttentionController {
     @ObservationIgnored private var lastWindowCheckAt: TimeInterval? = nil
     @ObservationIgnored private var windowChecks = 0
     @ObservationIgnored private var lastKeepAwakeActivityAt: TimeInterval? = nil
+    @ObservationIgnored private var terminateObserver: NSObjectProtocol? = nil
 
     // MARK: Init
 
@@ -377,6 +605,12 @@ final class AttentionController {
             Keys.leadTime: 30.0,
             Keys.selectedCamera: Self.automaticCamera,
             Keys.sleepOverrideMinutes: 0,
+            Keys.headPoseTolerance: HeadPoseTolerance.standard.rawValue,
+            Keys.menuBarIconStyle: MenuBarIconStyle.dynamic.rawValue,
+            Keys.showMenuBarCountdown: false,
+            Keys.rightClickTogglesKeepAwake: true,
+            Keys.showNotchMascot: true,
+            Keys.selectedMascot: MascotCharacter.blinky.rawValue,
             Keys.keepAwakePreventScreenLock: true,
             Keys.keepAwakePreventSystemSleep: false,
             Keys.keepAwakeStopOnLowBattery: true,
@@ -394,6 +628,13 @@ final class AttentionController {
         leadTime = Self.clamp(defaults.double(forKey: Keys.leadTime), to: Self.leadTimeRange)
         selectedCameraID = defaults.string(forKey: Keys.selectedCamera) ?? Self.automaticCamera
         sleepOverrideMinutes = defaults.integer(forKey: Keys.sleepOverrideMinutes)
+        headPoseTolerance = HeadPoseTolerance(rawValue: defaults.string(forKey: Keys.headPoseTolerance) ?? "") ?? .standard
+
+        menuBarIconStyle = MenuBarIconStyle(rawValue: defaults.string(forKey: Keys.menuBarIconStyle) ?? "") ?? .dynamic
+        showMenuBarCountdown = defaults.bool(forKey: Keys.showMenuBarCountdown)
+        rightClickTogglesKeepAwake = defaults.bool(forKey: Keys.rightClickTogglesKeepAwake)
+        showNotchMascot = defaults.bool(forKey: Keys.showNotchMascot)
+        selectedMascot = MascotCharacter(rawValue: defaults.string(forKey: Keys.selectedMascot) ?? "") ?? .blinky
 
         keepAwakePreventScreenLock = defaults.bool(forKey: Keys.keepAwakePreventScreenLock)
         keepAwakePreventSystemSleep = defaults.bool(forKey: Keys.keepAwakePreventSystemSleep)
@@ -407,6 +648,18 @@ final class AttentionController {
             keepAwakeTriggerApps = []
         }
 
+        let today = Calendar.current.startOfDay(for: Date())
+        statsDay = today
+        let savedDay = defaults.double(forKey: Keys.statsDayTimestamp)
+        if abs(savedDay - today.timeIntervalSince1970) < 1 {
+            checksToday = max(0, defaults.integer(forKey: Keys.statsChecksToday))
+            heldSecondsToday = max(0, defaults.double(forKey: Keys.statsHeldSecondsToday))
+        } else {
+            defaults.set(today.timeIntervalSince1970, forKey: Keys.statsDayTimestamp)
+            defaults.set(0, forKey: Keys.statsChecksToday)
+            defaults.set(0.0, forKey: Keys.statsHeldSecondsToday)
+        }
+
         cameraAuthorization = AVCaptureDevice.authorizationStatus(for: .video)
         power = PowerState.current()
         launchAtLogin = SMAppService.mainApp.status == .enabled
@@ -418,15 +671,47 @@ final class AttentionController {
             self?.settingsChanged()
         }
 
+        terminateObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.releaseHold()
+            }
+        }
+
         startLoop()
+        startAmbientMascotLoop()
     }
 
     // MARK: Derived UI state
 
     var menuBarSymbol: String {
-        if case .keepAwake = status { return "cup.and.saucer.fill" }
-        if case .paused = status { return "eye.slash" }
-        return isHoldingDisplayAwake ? "eye.fill" : "eye"
+        switch menuBarIconStyle {
+        case .eye:
+            if case .paused = status { return "eye.slash" }
+            return (isHoldingDisplayAwake || isKeepAwakeActive) ? "eye.fill" : "eye"
+        case .cup:
+            if case .paused = status { return "cup.and.saucer" }
+            return isKeepAwakeActive ? "cup.and.saucer.fill" : "cup.and.saucer"
+        case .dynamic:
+            if case .keepAwake = status { return "cup.and.saucer.fill" }
+            if case .paused = status { return "eye.slash" }
+            return isHoldingDisplayAwake ? "eye.fill" : "eye"
+        }
+    }
+
+    var menuBarCountdownText: String? {
+        guard showMenuBarCountdown else { return nil }
+        switch status {
+        case .keepAwake(.timed(let remaining)):
+            return Self.formatCountdown(remaining)
+        case .keepAwake(.indefinite):
+            return "∞"
+        default:
+            return nil
+        }
     }
 
     var isKeepAwakeActive: Bool {
@@ -436,7 +721,24 @@ final class AttentionController {
 
     var isManualKeepAwakeActive: Bool { manualKeepAwake != nil }
 
-    var activeKeepAwakeTriggerReason: String? {
+    var isManualKeepAwakeTimed: Bool {
+        if case .timed = manualKeepAwake { return true }
+        return false
+    }
+
+    var manualKeepAwakePresetSeconds: TimeInterval? {
+        guard case .timed(_, let totalDuration) = manualKeepAwake else { return nil }
+        return totalDuration
+    }
+
+    var keepAwakeFractionRemaining: Double? {
+        guard case .timed(let until, let totalDuration) = manualKeepAwake, totalDuration > 0 else {
+            return nil
+        }
+        return min(1, max(0, until.timeIntervalSinceNow / totalDuration))
+    }
+
+    var rawActiveKeepAwakeTriggerReason: String? {
         if keepAwakeOnACPower && !power.isOnBattery {
             return "On AC power"
         }
@@ -447,6 +749,20 @@ final class AttentionController {
             return "\(app.name) running"
         }
         return nil
+    }
+
+    var isTriggerSnoozed: Bool {
+        guard let until = triggerSnoozedUntil else { return false }
+        return Date() < until
+    }
+
+    var hasConfiguredKeepAwakeTriggers: Bool {
+        keepAwakeOnACPower || keepAwakeOnExternalDisplay || !keepAwakeTriggerApps.isEmpty
+    }
+
+    var activeKeepAwakeTriggerReason: String? {
+        guard !isTriggerSnoozed else { return nil }
+        return rawActiveKeepAwakeTriggerReason
     }
 
     var runningTriggerCandidates: [TriggerApp] {
@@ -475,6 +791,8 @@ final class AttentionController {
         case .attentionConfirmed: return "Attention Confirmed"
         case .gracePeriod(let remaining): return "Look-Away Grace (\(remaining)s left)"
         case .noAttention: return "No Attention - Display May Sleep"
+        case .tooDark: return "Too Dark to See"
+        case .cameraInUse: return "Camera In Use (Video Call)"
         case .displayAsleep: return "Display Asleep"
         case .screenLocked: return "Screen Locked"
         case .cameraUnavailable: return "Camera Unavailable"
@@ -493,8 +811,16 @@ final class AttentionController {
             var parts = ["Display sleep"]
             if keepAwakePreventScreenLock { parts.append("screen lock") }
             if keepAwakePreventSystemSleep { parts.append("system sleep") }
-            return "\(parts.joined(separator: " & ")) disabled. Camera stays off."
+            let joined: String
+            switch parts.count {
+            case 1: joined = parts[0]
+            case 2: joined = "\(parts[0]) & \(parts[1])"
+            default: joined = "\(parts.dropLast().joined(separator: ", ")) & \(parts.last ?? "")"
+            }
+            return "\(joined) disabled. Camera stays off."
         case .cameraUnavailable(let reason): return reason
+        case .tooDark: return "Room seems too dark for a face check."
+        case .cameraInUse: return "Another app is using the camera, so Blink won't interrupt."
         case .userActive:
             return detectionMode == .continuous
                 ? "Camera off. Checks start after \(Int(idleThreshold)) s without input."
@@ -517,6 +843,7 @@ final class AttentionController {
         case .paused(.cameraDenied), .paused(.cameraRestricted), .paused(.setup), .cameraUnavailable(_): return .warning
         case .paused: return .paused
         case .keepAwake: return .holding
+        case .cameraInUse, .tooDark: return .monitoring
         default: return isHoldingDisplayAwake ? .holding : .monitoring
         }
     }
@@ -593,6 +920,29 @@ final class AttentionController {
         }
     }
 
+    /// Captures a single diagnostic frame using the current camera & angle tolerance.
+    func runPoseTest() async -> PoseTestReading {
+        await sampler.testPose(
+            cameraID: resolvedCameraID,
+            maxYaw: headPoseTolerance.maxYaw,
+            maxPitch: headPoseTolerance.maxPitch
+        )
+    }
+
+    func previewMascot(_ mood: MascotMood, duration: TimeInterval = 2.6) {
+        triggerMascot(mood, duration: duration, force: true)
+    }
+
+    private func triggerMascot(_ mood: MascotMood, duration: TimeInterval = 2.2, force: Bool = false) {
+        guard showNotchMascot || force else { return }
+        if !force {
+            let requiredInactivity = min(Self.activeWindow, idleThreshold)
+            guard InputIdleMonitor.secondsSinceLastInput() >= requiredInactivity else { return }
+            lastMascotAt = Self.uptime()
+        }
+        mascotCue = MascotCue(character: selectedMascot, mood: mood, duration: duration, isPreview: force)
+    }
+
     // MARK: User actions
 
     func apply(_ preset: DetectionPreset) {
@@ -617,16 +967,32 @@ final class AttentionController {
 
     func startKeepAwakeIndefinitely() {
         pausedUntil = nil
+        triggerSnoozedUntil = nil
         lastKeepAwakeActivityAt = nil
         manualKeepAwake = .indefinite
+        setStatus(.keepAwake(.indefinite))
         settingsChanged()
     }
 
     func startKeepAwake(for duration: TimeInterval) {
         guard duration > 0 else { return }
         pausedUntil = nil
+        triggerSnoozedUntil = nil
         lastKeepAwakeActivityAt = nil
-        manualKeepAwake = .timed(until: Date().addingTimeInterval(duration))
+        let until = Date().addingTimeInterval(duration)
+        manualKeepAwake = .timed(until: until, totalDuration: duration)
+        setStatus(.keepAwake(.timed(remaining: max(1, Int(duration.rounded(.up))))))
+        settingsChanged()
+    }
+
+    func extendKeepAwake(by delta: TimeInterval) {
+        guard delta > 0, case .timed(let until, let totalDuration) = manualKeepAwake else { return }
+        let base = max(Date(), until)
+        let newUntil = base.addingTimeInterval(delta)
+        let newRemaining = max(1, newUntil.timeIntervalSinceNow)
+        let newTotal = max(totalDuration, newRemaining)
+        manualKeepAwake = .timed(until: newUntil, totalDuration: newTotal)
+        setStatus(.keepAwake(.timed(remaining: Int(newRemaining.rounded(.up)))))
         settingsChanged()
     }
 
@@ -634,6 +1000,26 @@ final class AttentionController {
         manualKeepAwake = nil
         lastKeepAwakeActivityAt = nil
         releaseHold()
+        settingsChanged()
+    }
+
+    func toggleQuickKeepAwake() {
+        guard hasCompletedOnboarding else { return }
+        if isManualKeepAwakeActive {
+            stopKeepAwake()
+        } else {
+            startKeepAwakeIndefinitely()
+        }
+    }
+
+    func snoozeActiveKeepAwakeTrigger(for duration: TimeInterval = triggerSnoozeDuration) {
+        triggerSnoozedUntil = Date().addingTimeInterval(duration)
+        releaseHold()
+        settingsChanged()
+    }
+
+    func resumeSnoozedTriggers() {
+        triggerSnoozedUntil = nil
         settingsChanged()
     }
 
@@ -748,6 +1134,65 @@ final class AttentionController {
         }
     }
 
+    private func startAmbientMascotLoop() {
+        ambientTask?.cancel()
+        ambientTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(15))
+                guard let self, !Task.isCancelled else { return }
+                self.performAmbientMascotBeatIfAppropriate()
+            }
+        }
+    }
+
+    private func performAmbientMascotBeatIfAppropriate() {
+        guard showNotchMascot,
+              hasCompletedOnboarding,
+              !SessionState.isScreenLocked(),
+              !SessionState.isMainDisplayAsleep()
+        else { return }
+
+        switch status {
+        case .userActive, .polling, .cameraInUse, .cameraUnavailable:
+            return
+        default:
+            break
+        }
+
+        // Only peek when the user is actually inactive (no recent keyboard/mouse input).
+        let requiredInactivity = max(Self.activeWindow, idleThreshold)
+        guard InputIdleMonitor.secondsSinceLastInput() >= requiredInactivity else { return }
+
+        let now = Self.uptime()
+        let cooldown: TimeInterval = isKeepAwakeActive ? 75 : 110
+        if let lastMascotAt, now - lastMascotAt < cooldown {
+            return
+        }
+
+        switch status {
+        case .keepAwake(.indefinite):
+            triggerMascot(.caffeinated("∞"), duration: 2.6)
+        case .keepAwake(.timed(let remaining)):
+            triggerMascot(.caffeinated(Self.formatCountdown(remaining)), duration: 2.6)
+        case .keepAwake(.trigger):
+            triggerMascot(.caffeinated("AUTO"), duration: 2.6)
+        case .paused:
+            ambientCycleCount += 1
+            if ambientCycleCount % 2 == 0 {
+                triggerMascot(.sleepyZzz, duration: 2.2)
+            }
+        default:
+            ambientCycleCount += 1
+            let mood: MascotMood
+            switch ambientCycleCount % 3 {
+            case 0: mood = .sleepyZzz
+            case 1: mood = .curiousPeek
+            default: mood = .waving
+            }
+            triggerMascot(mood, duration: 2.2)
+        }
+    }
+
     /// Runs one step of the state machine and returns how long to wait before the next one.
     private func tick() async -> TimeInterval {
         rollStatsIfNewDay()
@@ -757,7 +1202,13 @@ final class AttentionController {
         if let until = pausedUntil, Date() >= until {
             pausedUntil = nil
         }
-        if case .timed(let until) = manualKeepAwake, Date() >= until {
+        if let snoozedUntil = triggerSnoozedUntil, Date() >= snoozedUntil {
+            triggerSnoozedUntil = nil
+        } else if triggerSnoozedUntil != nil, rawActiveKeepAwakeTriggerReason == nil {
+            // If the snoozed condition cleared (e.g. unplugged or app quit), reset snooze automatically.
+            triggerSnoozedUntil = nil
+        }
+        if case .timed(let until, _) = manualKeepAwake, Date() >= until {
             manualKeepAwake = nil
             lastKeepAwakeActivityAt = nil
             releaseHold()
@@ -835,7 +1286,12 @@ final class AttentionController {
         if pollDue {
             lastPollAt = now
             setStatus(.polling)
-            let result = await sampler.check(cameraID: resolvedCameraID)
+            triggerMascot(.peekingCheck, duration: 3.0)
+            let result = await sampler.check(
+                cameraID: resolvedCameraID,
+                maxYaw: headPoseTolerance.maxYaw,
+                maxPitch: headPoseTolerance.maxPitch
+            )
 
             // State may have changed while the camera was running.
             if Task.isCancelled { return 0 }
@@ -846,7 +1302,7 @@ final class AttentionController {
                 enterPaused(reason)
                 return Self.pausedCheckInterval
             }
-            if result != .cancelled { checksToday += 1 }
+            if result != .cancelled { recordCheck() }
             handle(result, at: Self.uptime())
         } else {
             refreshWaitingStatus(at: now)
@@ -868,7 +1324,7 @@ final class AttentionController {
             switch manual {
             case .indefinite:
                 return .indefinite
-            case .timed(let until) where Date() < until:
+            case .timed(let until, _) where Date() < until:
                 return .timed(until)
             case .timed:
                 return nil
@@ -891,6 +1347,9 @@ final class AttentionController {
 
     private func tickKeepAwake(_ source: ActiveKeepAwakeSource) -> TimeInterval {
         sampler.cancelInFlight()
+        if let cue = mascotCue, !cue.isPreview, InputIdleMonitor.secondsSinceLastInput() < 2 {
+            mascotCue = nil
+        }
         resetSleepWindow()
         lastPollAt = nil
         graceStartedAt = nil
@@ -899,10 +1358,7 @@ final class AttentionController {
             // If user manually locked the screen, stop asserting display wake,
             // but keep system sleep prevented if requested (e.g., long downloads).
             assertion.release()
-            if holdStartedAt != nil {
-                heldSecondsToday += Self.uptime() - (holdStartedAt ?? Self.uptime())
-                holdStartedAt = nil
-            }
+            flushActiveHoldTime()
             isHoldingDisplayAwake = false
             if keepAwakePreventSystemSleep {
                 assertion.acquireSystem()
@@ -941,7 +1397,7 @@ final class AttentionController {
         case .timed(let until):
             let remaining = max(1, Int(until.timeIntervalSinceNow.rounded(.up)))
             setStatus(.keepAwake(.timed(remaining: remaining)))
-            let uiRefreshCap: TimeInterval = remaining <= 90 ? 1 : 15
+            let uiRefreshCap: TimeInterval = (showMenuBarCountdown || remaining <= 90) ? 1 : 15
             return max(0.5, min(nextActivityDelay, min(uiRefreshCap, until.timeIntervalSinceNow)))
 
         case .trigger(let reason):
@@ -1002,7 +1458,12 @@ final class AttentionController {
         }
         lastWindowCheckAt = now
         setStatus(.polling)
-        let result = await sampler.check(cameraID: resolvedCameraID)
+        triggerMascot(.peekingCheck, duration: 3.0)
+        let result = await sampler.check(
+            cameraID: resolvedCameraID,
+            maxYaw: headPoseTolerance.maxYaw,
+            maxPitch: headPoseTolerance.maxPitch
+        )
 
         if Task.isCancelled { return 0 }
         if currentActiveKeepAwake() != nil {
@@ -1012,7 +1473,7 @@ final class AttentionController {
             enterPaused(reason)
             return Self.pausedCheckInterval
         }
-        if result != .cancelled { checksToday += 1 }
+        if result != .cancelled { recordCheck() }
         handleBeforeSleep(result, idleBeforeReset: idle)
         return 0.5
     }
@@ -1027,12 +1488,13 @@ final class AttentionController {
         case .attention(let yaw, let pitch):
             lastCheckSummary = "Last check: facing screen (\(Self.describe(yaw: yaw, pitch: pitch)))"
             if assertion.declareUserActivity() {
-                heldSecondsToday += idleBeforeReset
+                addHeldSeconds(idleBeforeReset)
                 lastDeclaredAt = Self.uptime()
                 lastWindowCheckAt = nil
                 windowChecks = 0
                 isHoldingDisplayAwake = true
                 setStatus(.attentionConfirmed)
+                triggerMascot(.happyConfirmed, duration: 1.6)
             } else {
                 windowChecks += 1
                 setStatus(.cameraUnavailable("Couldn't reset the display sleep timer"))
@@ -1040,11 +1502,23 @@ final class AttentionController {
 
         case .lookingAway(let yaw, let pitch):
             lastCheckSummary = "Last check: face turned away (\(Self.describe(yaw: yaw, pitch: pitch)))"
+            triggerMascot(.noAttention, duration: 1.6)
             windowCheckFailed(.noAttention)
 
         case .noFace:
             lastCheckSummary = "Last check: no face detected"
+            triggerMascot(.noAttention, duration: 1.6)
             windowCheckFailed(.noAttention)
+
+        case .tooDark:
+            lastCheckSummary = "Last check: room too dark for face detection"
+            triggerMascot(.tooDark, duration: 1.8)
+            windowCheckFailed(.tooDark)
+
+        case .inUseByAnotherApp:
+            lastCheckSummary = "Last check skipped: camera is in use by another app"
+            isHoldingDisplayAwake = false
+            setStatus(.cameraInUse)
 
         case .unavailable(let reason):
             lastCheckSummary = "Last check failed: \(reason)"
@@ -1098,17 +1572,29 @@ final class AttentionController {
             graceStartedAt = nil
             if beginHold() {
                 setStatus(.attentionConfirmed)
+                triggerMascot(.happyConfirmed, duration: 1.6)
             } else {
                 setStatus(.cameraUnavailable("Couldn't create the display-sleep assertion"))
             }
 
         case .lookingAway(let yaw, let pitch):
             lastCheckSummary = "Last check: face turned away (\(Self.describe(yaw: yaw, pitch: pitch)))"
+            triggerMascot(.noAttention, duration: 1.6)
             noAttention(at: now, fallback: .noAttention)
 
         case .noFace:
             lastCheckSummary = "Last check: no face detected"
+            triggerMascot(.noAttention, duration: 1.6)
             noAttention(at: now, fallback: .noAttention)
+
+        case .tooDark:
+            lastCheckSummary = "Last check: room too dark for face detection"
+            triggerMascot(.tooDark, duration: 1.8)
+            noAttention(at: now, fallback: .tooDark)
+
+        case .inUseByAnotherApp:
+            lastCheckSummary = "Last check skipped: camera is in use by another app"
+            noAttention(at: now, fallback: .cameraInUse)
 
         case .unavailable(let reason):
             lastCheckSummary = "Last check failed: \(reason)"
@@ -1194,6 +1680,9 @@ final class AttentionController {
     private func resetActivity(to newStatus: MonitorStatus) {
         releaseHold()
         lastPollAt = nil
+        if let cue = mascotCue, !cue.isPreview {
+            mascotCue = nil
+        }
         setStatus(newStatus)
     }
 
@@ -1206,12 +1695,26 @@ final class AttentionController {
 
     private func releaseHold() {
         assertion.releaseAll()
-        if let started = holdStartedAt {
-            heldSecondsToday += Self.uptime() - started
-            holdStartedAt = nil
-        }
+        flushActiveHoldTime()
         isHoldingDisplayAwake = false
         graceStartedAt = nil
+    }
+
+    private func flushActiveHoldTime() {
+        guard let started = holdStartedAt else { return }
+        addHeldSeconds(Self.uptime() - started)
+        holdStartedAt = nil
+    }
+
+    private func recordCheck() {
+        checksToday += 1
+        persistStats()
+    }
+
+    private func addHeldSeconds(_ delta: TimeInterval) {
+        guard delta > 0 else { return }
+        heldSecondsToday += delta
+        persistStats()
     }
 
     private func rollStatsIfNewDay() {
@@ -1221,6 +1724,14 @@ final class AttentionController {
         checksToday = 0
         heldSecondsToday = 0
         if holdStartedAt != nil { holdStartedAt = Self.uptime() }
+        persistStats()
+    }
+
+    private func persistStats() {
+        let defaults = UserDefaults.standard
+        defaults.set(statsDay.timeIntervalSince1970, forKey: Keys.statsDayTimestamp)
+        defaults.set(checksToday, forKey: Keys.statsChecksToday)
+        defaults.set(heldSecondsToday, forKey: Keys.statsHeldSecondsToday)
     }
 
     // MARK: Utilities

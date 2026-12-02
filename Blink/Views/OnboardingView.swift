@@ -17,7 +17,7 @@ struct OnboardingView: View {
     @State private var movingForward = true
 
     enum Step: Int, CaseIterable {
-        case welcome, howItWorks, camera, tune, ready
+        case welcome, howItWorks, camera, tune, mascot, ready
     }
 
     var body: some View {
@@ -47,6 +47,7 @@ struct OnboardingView: View {
         case .howItWorks: HowItWorksPage(controller: controller)
         case .camera: CameraPage(controller: controller)
         case .tune: TunePage(controller: controller)
+        case .mascot: MascotPage(controller: controller)
         case .ready: ReadyPage(controller: controller)
         }
     }
@@ -400,7 +401,128 @@ private struct TunePage: View {
     }
 }
 
-// MARK: - 5. Ready
+
+// MARK: - 5. Mascot
+
+private struct MascotPage: View {
+    @Bindable var controller: AttentionController
+
+    var body: some View {
+        VStack(spacing: 18) {
+            PageHeader(
+                title: "Meet your notch buddy",
+                subtitle: "A tiny companion can peek from your notch when you\u{2019}re inactive \u{2014} on checks, Keep Awake, and idle moments."
+            )
+
+            VStack(spacing: 14) {
+                Toggle(isOn: $controller.showNotchMascot.animation(.snappy)) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Show notch mascot")
+                            .font(.headline)
+                        Text("Appears only during inactivity. Change or turn off anytime in Settings.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .toggleStyle(.switch)
+
+                if controller.showNotchMascot {
+                    Divider()
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Choose your buddy")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
+
+                        HStack(spacing: 10) {
+                            ForEach(MascotCharacter.allCases) { character in
+                                MascotOptionCard(
+                                    character: character,
+                                    isSelected: controller.selectedMascot == character
+                                ) {
+                                    controller.selectedMascot = character
+                                    controller.previewMascot(.waving, duration: 2.0)
+                                }
+                            }
+                        }
+
+                        HStack(spacing: 8) {
+                            Text("Preview in notch:")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Button("Peek Check") {
+                                controller.previewMascot(.peekingCheck, duration: 2.4)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            Button("Caffeinated") {
+                                controller.previewMascot(.caffeinated("15m"), duration: 2.4)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            Button("Sleepy") {
+                                controller.previewMascot(.sleepyZzz, duration: 2.2)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            Spacer()
+                        }
+                        .padding(.top, 2)
+                    }
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+            }
+            .padding(16)
+            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .animation(.spring(response: 0.35, dampingFraction: 0.85), value: controller.showNotchMascot)
+
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+private struct MascotOptionCard: View {
+    let character: MascotCharacter
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 7) {
+                MascotThumbnailView(character: character)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+                    )
+
+                VStack(spacing: 1) {
+                    Text(character.name)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text(character.tagline)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .padding(.horizontal, 4)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(isSelected ? Theme.teal.opacity(0.11) : Color.primary.opacity(0.03))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(isSelected ? Theme.teal : Color.primary.opacity(0.08), lineWidth: isSelected ? 1.8 : 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+// MARK: - 6. Ready
 
 private struct ReadyPage: View {
     let controller: AttentionController
@@ -414,9 +536,10 @@ private struct ReadyPage: View {
                 subtitle: "Blink lives in your menu bar. Click the eye to check status, pause, or open Settings."
             )
 
-            HStack(spacing: 22) {
-                Legend(symbol: "eye.fill", text: "Keeping screen on", color: .green)
-                Legend(symbol: "eye", text: "Watching for idle", color: Theme.teal)
+            HStack(spacing: 16) {
+                Legend(symbol: "eye.fill", text: "Keeping on", color: .green)
+                Legend(symbol: "eye", text: "Watching", color: Theme.teal)
+                Legend(symbol: "cup.and.saucer.fill", text: "Keep Awake", color: .orange)
                 Legend(symbol: "eye.slash", text: "Paused", color: Color.secondary)
             }
 

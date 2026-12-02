@@ -19,7 +19,7 @@ struct SettingsView: View {
     var body: some View {
         TabView(selection: $environment.selectedSettingsTab) {
             GeneralTab(controller: controller, showWelcome: showWelcome)
-                .frame(height: 470)
+                .frame(height: 635)
                 .tabItem { Label("General", systemImage: "gearshape") }
                 .tag(SettingsTab.general)
             KeepAwakeTab(controller: controller)
@@ -27,7 +27,7 @@ struct SettingsView: View {
                 .tabItem { Label("Keep Awake", systemImage: "cup.and.saucer") }
                 .tag(SettingsTab.keepAwake)
             DetectionTab(controller: controller)
-                .frame(height: 640)
+                .frame(height: 700)
                 .tabItem { Label("Detection", systemImage: "eye") }
                 .tag(SettingsTab.detection)
             BatteryTab(controller: controller)
@@ -82,6 +82,47 @@ private struct GeneralTab: View {
                         }
                         .fixedSize()
                         .disabled(!controller.isEnabled || !controller.hasCompletedOnboarding)
+                    }
+                }
+            }
+
+            Section("Menu Bar") {
+                Picker("Icon style", selection: $controller.menuBarIconStyle) {
+                    ForEach(MenuBarIconStyle.allCases) { style in
+                        Text(style.title).tag(style)
+                    }
+                }
+                Toggle(isOn: $controller.showMenuBarCountdown) {
+                    Text("Show countdown next to icon")
+                    Text("Displays remaining Keep Awake time beside the menu bar icon.")
+                }
+                Toggle(isOn: $controller.rightClickTogglesKeepAwake) {
+                    Text("Right-click icon to toggle Keep Awake")
+                    Text("Starts or stops indefinite Keep Awake without opening the menu.")
+                }
+                LabeledContent {
+                    HStack(spacing: 8) {
+                        Menu("Preview") {
+                            Button("Peek Check") { controller.previewMascot(.peekingCheck, duration: 2.6) }
+                            Button("Happy Confirmed") { controller.previewMascot(.happyConfirmed, duration: 2.2) }
+                            Button("Caffeinated") { controller.previewMascot(.caffeinated("15m"), duration: 2.8) }
+                            Button("Sleepy Yawn") { controller.previewMascot(.sleepyZzz, duration: 2.4) }
+                            Button("Wave Hello") { controller.previewMascot(.waving, duration: 2.4) }
+                        }
+                        .fixedSize()
+                        Toggle("", isOn: $controller.showNotchMascot)
+                            .labelsHidden()
+                    }
+                } label: {
+                    Text("Notch mascot animations")
+                    Text("Your notch buddy peeks only during inactivity — on checks, Keep Awake, and ambient moments.")
+                }
+
+                if controller.showNotchMascot {
+                    Picker("Mascot buddy", selection: $controller.selectedMascot) {
+                        ForEach(MascotCharacter.allCases) { character in
+                            Text("\(character.name) (\(character.tagline))").tag(character)
+                        }
                     }
                 }
             }
@@ -155,11 +196,33 @@ private struct KeepAwakeTab: View {
                 }
                 .padding(.vertical, 2)
 
+                if let progress = controller.keepAwakeFractionRemaining {
+                    MoodProgressBar(
+                        progress: progress,
+                        gradient: LinearGradient(
+                            colors: [.orange, Color(red: 0.96, green: 0.68, blue: 0.16)],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        ),
+                        height: 4
+                    )
+                }
+
                 LabeledContent("Quick timer") {
                     HStack(spacing: 6) {
                         ForEach([15, 30, 60, 120, 300], id: \.self) { mins in
-                            Button(mins >= 60 ? "\(mins / 60)h" : "\(mins)m") {
-                                controller.startKeepAwake(for: TimeInterval(mins * 60))
+                            let seconds = TimeInterval(mins * 60)
+                            let isActive = controller.manualKeepAwakePresetSeconds == seconds
+                            if isActive {
+                                Button(mins >= 60 ? "\(mins / 60)h" : "\(mins)m") {
+                                    controller.startKeepAwake(for: seconds)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(.orange)
+                            } else {
+                                Button(mins >= 60 ? "\(mins / 60)h" : "\(mins)m") {
+                                    controller.startKeepAwake(for: seconds)
+                                }
                             }
                         }
                     }
@@ -315,6 +378,8 @@ private struct AppIconBadge: View {
 
 private struct DetectionTab: View {
     @Bindable var controller: AttentionController
+    @State private var isTestingPose = false
+    @State private var lastPoseReading: PoseTestReading?
 
     var body: some View {
         Form {
@@ -339,10 +404,43 @@ private struct DetectionTab: View {
 
             Section {
                 CameraPicker(controller: controller)
+
+                Picker("Head-angle tolerance", selection: $controller.headPoseTolerance) {
+                    ForEach(HeadPoseTolerance.allCases) { tolerance in
+                        Text(tolerance.title).tag(tolerance)
+                    }
+                }
+
+                LabeledContent {
+                    HStack(spacing: 8) {
+                        if let reading = lastPoseReading {
+                            poseResultBadge(reading)
+                        }
+                        Button {
+                            guard !isTestingPose else { return }
+                            isTestingPose = true
+                            Task {
+                                lastPoseReading = await controller.runPoseTest()
+                                isTestingPose = false
+                            }
+                        } label: {
+                            if isTestingPose {
+                                ProgressView()
+                                    .controlSize(.small)
+                            } else {
+                                Text("Test Pose")
+                            }
+                        }
+                        .disabled(isTestingPose)
+                    }
+                } label: {
+                    Text("Quick pose check")
+                    Text("Takes a single discarded frame to verify lighting and head angle.")
+                }
             } header: {
-                Text("Camera")
+                Text("Camera & Sensitivity")
             } footer: {
-                Text("Automatic follows the camera macOS prefers, so it switches to an external webcam or a nearby iPhone (Continuity Camera) when your MacBook lid is closed or angled away. Choose a specific camera to always use it.")
+                Text("Automatic follows the camera macOS prefers (external webcam or Continuity Camera). Raise head-angle tolerance to Wide if your webcam sits off to the side on a multi-monitor setup.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -350,6 +448,50 @@ private struct DetectionTab: View {
         }
         .formStyle(.grouped)
         .disabled(!controller.isEnabled)
+    }
+
+    @ViewBuilder
+    private func poseResultBadge(_ reading: PoseTestReading) -> some View {
+        let angleNote: String = {
+            if let yaw = reading.yawDegrees, let pitch = reading.pitchDegrees {
+                return " (\(yaw)° / \(pitch)°)"
+            }
+            if let yaw = reading.yawDegrees {
+                return " (\(yaw)°)"
+            }
+            return ""
+        }()
+
+        switch reading.outcome {
+        case .facingScreen:
+            Label("Looking\(angleNote)", systemImage: "checkmark.circle.fill")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.green)
+        case .lookingAway:
+            Label("Turned away\(angleNote)", systemImage: "arrow.turn.up.right")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.orange)
+        case .noFace:
+            Label("No face seen", systemImage: "eye.slash")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+        case .tooDark:
+            Label("Room too dark", systemImage: "moon.stars")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.orange)
+        case .inUseByAnotherApp:
+            Label("Camera in use", systemImage: "video.fill")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(Theme.teal)
+        case .notAuthorized:
+            Label("Allow camera", systemImage: "video.slash")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.orange)
+        case .unavailable(let reason):
+            Text(reason)
+                .font(.caption)
+                .foregroundStyle(.orange)
+        }
     }
 
     private var beforeSleepSection: some View {

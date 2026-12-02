@@ -17,7 +17,7 @@
   <img src="https://img.shields.io/badge/Updates-In--App%20Auto--Install-34C759?style=for-the-badge" alt="In-App Auto-Updater" />
 </p>
 
-**[⬇️ Download v1.1.1](https://github.com/balshaansingh29/Blink/releases/latest)** • **[⚡ Terminal Install](#-terminal-install)** • **[✨ Features](#-features)** • **[💡 Modes & Camera Light](#-modes-and-the-camera-light)** • **[🔧 How It Works](#-how-it-works)** • **[🔨 Build from Source](#-build-from-source)**
+**[⬇️ Download v1.2](https://github.com/balshaansingh29/Blink/releases/latest)** • **[⚡ Terminal Install](#-terminal-install)** • **[✨ Features](#-features)** • **[💡 Modes & Camera Light](#-modes-and-the-camera-light)** • **[🔧 How It Works](#-how-it-works)** • **[🔨 Build from Source](#-build-from-source)**
 
 </div>
 
@@ -68,9 +68,9 @@ git clone https://github.com/balshaansingh29/Blink.git && cd Blink && xcodebuild
 
 ## 📦 Manual Download
 
-1. Grab [**Blink-v1.1.1.dmg**](https://github.com/balshaansingh29/Blink/releases/download/v1.1.1/Blink-v1.1.1.dmg) (or [**Blink-v1.1.1.zip**](https://github.com/balshaansingh29/Blink/releases/download/v1.1.1/Blink-v1.1.1.zip)) from [GitHub Releases](https://github.com/balshaansingh29/Blink/releases/latest).
+1. Grab [**Blink-v1.2.dmg**](https://github.com/balshaansingh29/Blink/releases/download/v1.2/Blink-v1.2.dmg) (or [**Blink-v1.2.zip**](https://github.com/balshaansingh29/Blink/releases/download/v1.2/Blink-v1.2.zip)) from [GitHub Releases](https://github.com/balshaansingh29/Blink/releases/latest).
 2. Open the `.dmg` and drag **Blink.app** into your **Applications** folder.
-3. Launch **Blink** and sail through the friendly five-step Welcome Guide. 🎉
+3. Launch **Blink** and sail through the friendly six-step Welcome Guide. 🎉
 
 > [!NOTE]
 > **First-launch Gatekeeper prompt (manual browser download only):** Releases are ad-hoc signed. If macOS asks on first launch, right-click **Blink.app** → **Open** (or click **Open Anyway** in **System Settings → Privacy & Security**), or run:
@@ -88,9 +88,10 @@ Blink checks GitHub Releases automatically on launch (and periodically in the ba
 
 | Feature | What It Does |
 |---|---|
+| 🐾 **Notch Buddy Mascots** | Optional seamless pitch-black notch companion (**Blinky**, **Mochi**, **Pip**, **Boba**, or **Astro**) that peeks only during inactivity — on checks, Keep Awake (`caffeinated`), and idle moments. |
 | 👁️ **Menu Bar Native** | Built directly on AppKit `NSStatusItem` (`LSUIElement`, fixed width, stable `autosaveName`, full Accessibility support) so it works reliably with **Hidden Bar**, **Ice**, and **Bartender**. At-a-glance icons: `eye.fill` (keeping screen awake), `eye` (watching), `eye.slash` (paused), `cup.and.saucer.fill` (Keep Awake active). |
 | ☕ **Keep Awake & Smart Triggers** | Hold your display awake and prevent screen lock indefinitely or for a chosen duration (`15 m – 5 h` or custom), optionally prevent system idle sleep, auto-end on low battery, and auto-activate when plugged in, connected to an external monitor, or while selected apps are running. |
-| 🧭 **5-Step Welcome Guide** | Walks you through setup (*Welcome → How it works → Camera access → When should Blink look? → Ready*). Blink never requests the camera until you complete it. |
+| 🧭 **6-Step Welcome Guide** | Walks you through setup (*Welcome → How it works → Camera access → When should Blink look? → Meet your notch buddy → Ready*). Blink never requests the camera until you complete it. |
 | 📷 **Smart Camera Picker** | **Automatic** follows `AVCaptureDevice.systemPreferredCamera` (seamlessly switching to an external display webcam when your lid is closed or a Continuity Camera iPhone), or lock to any camera. |
 | 🔋 **Battery Safeguards** | Automatically pauses in Low Power Mode, below 20% battery, when the screen is locked, or optionally whenever unplugged — and resumes automatically on AC power. |
 | ⚙️ **Tabbed Settings** | Clean native tabs for **General** (live status card, quick pause, Open at login), **Keep Awake**, **Detection**, **Battery**, **Privacy**, and **About** (auto-updater). |
@@ -131,8 +132,8 @@ Head to **Settings › Detection › Camera** (or the **Camera** submenu in the 
 | Step | Framework | What Happens |
 |---|---|---|
 | **A. Input idle** | `CoreGraphics` | Reads `CGEventSource.secondsSinceLastEventType(.combinedSessionState, …)` across keyboard, mouse, drag, and scroll events. Below threshold, camera stays off with zero assertions. |
-| **B. Camera check** | `AVFoundation` | Spins up a lightweight `AVCaptureSession` (`.low` preset, falling back to `vga640x480`), warms up exposure (~350 ms), grabs one `CMSampleBuffer`, and tears down immediately. |
-| **C. Attention** | `Vision` | Runs `VNDetectFaceRectanglesRequest` (rev 3) on a private serial utility queue. Confirms attention when `\|yaw\| ≤ 0.45 rad` (~25°) and `\|pitch\| ≤ 0.5 rad`. |
+| **B. Camera check** | `AVFoundation` | Spins up a lightweight `AVCaptureSession` (`.vga640x480` preset), warms up exposure (~350 ms), checks up to 3 frames (stopping immediately on the first hit), and tears down right away. |
+| **C. Attention** | `Vision` | Runs `VNDetectFaceRectanglesRequest` (rev 3) on a private serial utility queue. Confirms attention across a natural screen-viewing cone (`±37°` yaw / `±45°` pitch by default, configurable in Settings as Strict, Standard, or Wide), with low-light and active video-call awareness. |
 | **D. Display wake** | `IOKit` | Uses `IOPMAssertionDeclareUserActivity` (*Before sleep*) or `PreventUserIdleDisplaySleep` (*Continuous*), plus optional `PreventUserIdleSystemSleep` during **Keep Awake**, failing safe on errors so your Mac can always sleep. |
 | **E. Safeguards** | `IOKit.ps`, `ProcessInfo` | Pauses immediately on Low Power Mode, battery `< 20%`, optional battery-only pause, screen lock, or display sleep — and resumes automatically when conditions clear. |
 
@@ -192,7 +193,9 @@ Blink/
 │   │   └── InputIdleMonitor.swift     # CoreGraphics HID idle, lock & display state
 │   ├── Views/
 │   │   ├── SettingsView.swift         # Six-tab Settings window
-│   │   ├── OnboardingView.swift       # Five-step first-launch welcome flow
+│   │   ├── MenuBarComponents.swift    # Custom Keep Awake cards, pills & status UI
+│   │   ├── NotchMascotWindow.swift    # Seamless device-black notch mascot panel
+│   │   ├── OnboardingView.swift       # Six-step first-launch welcome flow
 │   │   ├── UpdateView.swift           # In-app software update window
 │   │   └── Components.swift           # Theme, animated eye mark, cards, shared controls
 │   └── Assets.xcassets/               # AppIcon + AccentColor

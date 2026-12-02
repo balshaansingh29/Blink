@@ -28,6 +28,7 @@ final class AppEnvironment {
     var selectedSettingsTab: SettingsTab = .general
 
     @ObservationIgnored private var statusBarController: StatusBarController?
+    @ObservationIgnored private var notchMascotController: NotchMascotController?
     @ObservationIgnored private var settingsWindow: NSWindow?
     @ObservationIgnored private var settingsCloseObserver: NSObjectProtocol?
     @ObservationIgnored private var onboardingWindow: NSWindow?
@@ -58,6 +59,11 @@ final class AppEnvironment {
             )
         }
         statusBarController?.install()
+
+        if notchMascotController == nil {
+            notchMascotController = NotchMascotController(controller: controller)
+        }
+        notchMascotController?.start()
     }
 
     func showSettings(tab: SettingsTab? = nil) {
@@ -209,8 +215,8 @@ final class AppEnvironment {
     }
 }
 
-/// Installs the native status bar item, shows onboarding on first launch,
-/// and starts periodic update checks.
+/// Installs the native status bar item, notch mascot overlay, shows onboarding on
+/// first launch, and starts periodic update checks.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {

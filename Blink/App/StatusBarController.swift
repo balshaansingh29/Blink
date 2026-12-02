@@ -4,12 +4,13 @@
 //
 //  Native AppKit NSStatusItem + NSMenu controller.
 //  Using NSStatusBar directly (instead of SwiftUI MenuBarExtra) provides a
-//  stable autosaveName, fixed icon width, and full Accessibility support so
+//  stable autosaveName, predictable sizing, and full Accessibility support so
 //  menu bar managers like Hidden Bar, Ice, and Bartender work reliably.
 //
 
 import AppKit
 import Observation
+import SwiftUI
 
 @MainActor
 final class StatusBarController: NSObject, NSMenuDelegate {
@@ -25,8 +26,18 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private var statusItem: NSStatusItem?
     private let menu = NSMenu()
     private var currentSymbol: String?
+    private var currentCountdownText: String?
     private var currentTooltip: String?
     private var isInstalled = false
+    private var isMenuOpen = false
+    private var rightClickMonitor: Any?
+
+    // Live-updated menu references when the user selects/stops Keep Awake without closing the menu.
+    private weak var heroHostingView: NSView?
+    private weak var quickStripHostingView: NSView?
+    private weak var keepAwakeTopItem: NSMenuItem?
+    private weak var keepAwakeIndefiniteItem: NSMenuItem?
+    private var keepAwakeDurationItems: [TimeInterval: NSMenuItem] = [:]
 
     init(
         controller: AttentionController,
@@ -59,17 +70,38 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         }
 
         statusItem = item
+        installRightClickMonitor()
         observeAppearance()
     }
 
-    // MARK: - Reactive icon & tooltip observation
+    private func installRightClickMonitor() {
+        guard rightClickMonitor == nil else { return }
+        rightClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .rightMouseDown) { [weak self] event in
+            let eventWindowNumber = event.windowNumber
+            let consumed = MainActor.assumeIsolated { () -> Bool in
+                guard let self,
+                      self.controller.rightClickTogglesKeepAwake,
+                      let buttonWindow = self.statusItem?.button?.window,
+                      eventWindowNumber == buttonWindow.windowNumber
+                else {
+                    return false
+                }
+                self.controller.toggleQuickKeepAwake()
+                return true
+            }
+            return consumed ? nil : event
+        }
+    }
+
+    // MARK: - Reactive icon, countdown & tooltip observation
 
     private func observeAppearance() {
         guard isInstalled else { return }
         withObservationTracking {
             let symbol = controller.menuBarSymbol
+            let countdown = controller.menuBarCountdownText
             let tooltip = "Blink — \(controller.statusTitle)"
-            applyAppearance(symbol: symbol, tooltip: tooltip)
+            applyAppearance(symbol: symbol, countdown: countdown, tooltip: tooltip)
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 self?.observeAppearance()
@@ -77,14 +109,34 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         }
     }
 
-    private func applyAppearance(symbol: String, tooltip: String) {
-        guard let button = statusItem?.button else { return }
+    private func applyAppearance(symbol: String, countdown: String?, tooltip: String) {
+        guard let item = statusItem, let button = item.button else { return }
+
         if symbol != currentSymbol {
             currentSymbol = symbol
             let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Blink")
             image?.isTemplate = true
             button.image = image
         }
+
+        if countdown != currentCountdownText {
+            currentCountdownText = countdown
+            if let countdown {
+                item.length = NSStatusItem.variableLength
+                button.imagePosition = .imageLeading
+                button.attributedTitle = NSAttributedString(
+                    string: " \(countdown)",
+                    attributes: [
+                        .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
+                    ]
+                )
+            } else {
+                button.title = ""
+                button.imagePosition = .imageOnly
+                item.length = Self.fixedItemLength
+            }
+        }
+
         if tooltip != currentTooltip {
             currentTooltip = tooltip
             button.toolTip = tooltip
@@ -97,22 +149,109 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         rebuildMenu(menu)
     }
 
+    func menuWillOpen(_ menu: NSMenu) {
+        isMenuOpen = true
+        observeOpenMenu()
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        isMenuOpen = false
+    }
+
+    private func observeOpenMenu() {
+        guard isMenuOpen else { return }
+        withObservationTracking {
+            _ = controller.status
+            _ = controller.manualKeepAwake
+            _ = controller.isTriggerSnoozed
+            syncOpenKeepAwakeItems()
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.observeOpenMenu()
+            }
+        }
+    }
+
+    private func syncOpenKeepAwakeItems() {
+        if let top = keepAwakeTopItem {
+            top.title = keepAwakeMenuTitle()
+            let symbol = controller.isKeepAwakeActive ? "cup.and.saucer.fill" : "cup.and.saucer"
+            if let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) {
+                image.isTemplate = true
+                top.image = image
+            }
+        }
+
+        if let indefiniteItem = keepAwakeIndefiniteItem {
+            if case .indefinite = controller.manualKeepAwake {
+                indefiniteItem.state = .on
+            } else {
+                indefiniteItem.state = .off
+            }
+        }
+
+        for (seconds, item) in keepAwakeDurationItems {
+            item.state = controller.manualKeepAwakePresetSeconds == seconds ? .on : .off
+        }
+
+        resizeHostedViewIfNeeded(heroHostingView)
+        resizeHostedViewIfNeeded(quickStripHostingView)
+    }
+
+    private func updateHostedViewHeight(_ hostingView: NSView?, to height: CGFloat) {
+        guard let hostingView else { return }
+        let targetHeight = ceil(height)
+        RunLoop.main.perform(inModes: [.eventTracking, .common]) { [weak hostingView] in
+            MainActor.assumeIsolated {
+                guard let hostingView, abs(hostingView.frame.height - targetHeight) > 0.5 else { return }
+                hostingView.setFrameSize(NSSize(width: MenuHeroCard.menuWidth, height: targetHeight))
+            }
+        }
+    }
+
+    private func resizeHostedViewIfNeeded(_ hostingView: NSView?) {
+        guard let hostingView else { return }
+        RunLoop.main.perform(inModes: [.eventTracking, .common]) { [weak hostingView] in
+            MainActor.assumeIsolated {
+                guard let hostingView else { return }
+                hostingView.layoutSubtreeIfNeeded()
+                let targetHeight = ceil(hostingView.fittingSize.height)
+                if abs(hostingView.frame.height - targetHeight) > 0.5 {
+                    hostingView.setFrameSize(NSSize(width: MenuHeroCard.menuWidth, height: targetHeight))
+                }
+            }
+        }
+    }
+
     // MARK: - Menu construction
 
     private func rebuildMenu(_ menu: NSMenu) {
         menu.removeAllItems()
+        keepAwakeDurationItems.removeAll()
 
-        // 1. Onboarding prompt if unfinished
+        // 1. Living mascot status card
+        let heroCard = MenuHeroCard(
+            controller: controller,
+            onQuickAction: { [weak self] in
+                self?.handleHeroQuickAction()
+            },
+            onHeightChange: { [weak self] height in
+                self?.updateHostedViewHeight(self?.heroHostingView, to: height)
+            }
+        )
+        let heroItem = hostedItem(heroCard)
+        heroHostingView = heroItem.view
+        menu.addItem(heroItem)
+
         if !controller.hasCompletedOnboarding {
             menu.addItem(actionItem(
                 title: "Finish Setting Up Blink…",
                 symbol: "sparkles",
                 action: #selector(handleShowWelcome)
             ))
-            menu.addItem(.separator())
         }
 
-        // 2. Keep Awake right at the top for one-motion access
+        // 2. Keep Awake right at the top: submenu + one-tap quick pills & animated Stop/+15m/Snooze actions
         let keepAwakeMenu = NSMenu()
         keepAwakeMenu.autoenablesItems = false
 
@@ -125,6 +264,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         if case .indefinite = controller.manualKeepAwake {
             indefiniteItem.state = .on
         }
+        keepAwakeIndefiniteItem = indefiniteItem
         keepAwakeMenu.addItem(indefiniteItem)
         keepAwakeMenu.addItem(.separator())
 
@@ -135,12 +275,18 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             ("2 Hours", 2 * 60 * 60),
             ("5 Hours", 5 * 60 * 60),
         ] {
-            keepAwakeMenu.addItem(actionItem(
+            let interval = TimeInterval(seconds)
+            let item = actionItem(
                 title: title,
                 action: #selector(handleKeepAwakeDuration(_:)),
                 representedObject: NSNumber(value: seconds),
                 enabled: controller.hasCompletedOnboarding
-            ))
+            )
+            if controller.manualKeepAwakePresetSeconds == interval {
+                item.state = .on
+            }
+            keepAwakeDurationItems[interval] = item
+            keepAwakeMenu.addItem(item)
         }
 
         keepAwakeMenu.addItem(.separator())
@@ -168,27 +314,52 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             action: #selector(handleOpenKeepAwakeSettings)
         ))
 
-        menu.addItem(submenuItem(
+        let topKeepAwake = submenuItem(
             title: keepAwakeMenuTitle(),
             symbol: controller.isKeepAwakeActive ? "cup.and.saucer.fill" : "cup.and.saucer",
             submenu: keepAwakeMenu,
             enabled: controller.hasCompletedOnboarding
-        ))
+        )
+        keepAwakeTopItem = topKeepAwake
+        menu.addItem(topKeepAwake)
 
-        if controller.isManualKeepAwakeActive {
-            menu.addItem(actionItem(
-                title: "Stop Keeping Awake",
-                symbol: "stop.circle",
-                action: #selector(handleStopKeepAwake),
-                keyEquivalent: "k"
-            ))
-        } else if case .keepAwake(.trigger(let reason)) = controller.status {
-            menu.addItem(infoItem("Auto-Active: \(reason)"))
-        }
+        let pillStrip = KeepAwakeQuickStrip(
+            controller: controller,
+            onStartDuration: { [weak self] seconds in
+                self?.controller.startKeepAwake(for: seconds)
+                self?.syncOpenKeepAwakeItems()
+            },
+            onStartIndefinite: { [weak self] in
+                self?.controller.startKeepAwakeIndefinitely()
+                self?.syncOpenKeepAwakeItems()
+            },
+            onExtend15m: { [weak self] in
+                self?.controller.extendKeepAwake(by: 15 * 60)
+                self?.syncOpenKeepAwakeItems()
+            },
+            onStop: { [weak self] in
+                self?.controller.stopKeepAwake()
+                self?.syncOpenKeepAwakeItems()
+            },
+            onSnoozeTrigger: { [weak self] in
+                self?.controller.snoozeActiveKeepAwakeTrigger()
+                self?.syncOpenKeepAwakeItems()
+            },
+            onResumeTriggers: { [weak self] in
+                self?.controller.resumeSnoozedTriggers()
+                self?.syncOpenKeepAwakeItems()
+            },
+            onHeightChange: { [weak self] height in
+                self?.updateHostedViewHeight(self?.quickStripHostingView, to: height)
+            }
+        )
+        let stripItem = hostedItem(pillStrip)
+        quickStripHostingView = stripItem.view
+        menu.addItem(stripItem)
 
         menu.addItem(.separator())
 
-        // 3. Attention Aware controls + compact live status
+        // 3. Attention Aware controls
         menu.addItem(NSMenuItem.sectionHeader(title: "Attention Aware"))
 
         let attentionItem = actionItem(
@@ -235,11 +406,6 @@ final class StatusBarController: NSObject, NSMenuDelegate {
                 symbol: "video.slash",
                 action: #selector(handleOpenCameraPrivacy)
             ))
-        }
-
-        menu.addItem(infoItem(statusSummaryLine(), symbol: statusSummarySymbol()))
-        if let detail = controller.detailText {
-            menu.addItem(infoItem(detail))
         }
 
         menu.addItem(.separator())
@@ -356,25 +522,6 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         }
     }
 
-    private func statusSummaryLine() -> String {
-        if controller.hasCompletedOnboarding {
-            let minutes = Int(controller.heldDurationToday / 60)
-            if minutes >= 1 {
-                return "\(controller.statusTitle) · \(minutes)m today"
-            }
-        }
-        return controller.statusTitle
-    }
-
-    private func statusSummarySymbol() -> String {
-        switch controller.statusKind {
-        case .holding: return "checkmark.circle.fill"
-        case .monitoring: return "eye"
-        case .paused: return "pause.circle"
-        case .warning: return "exclamationmark.triangle"
-        }
-    }
-
     private func cameraMenuTitle() -> String {
         let name: String
         if controller.selectedCameraID == AttentionController.automaticCamera {
@@ -390,13 +537,17 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
     // MARK: - Item builders
 
-    private func infoItem(_ title: String, symbol: String? = nil) -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        item.isEnabled = false
-        if let symbol, let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) {
-            image.isTemplate = true
-            item.image = image
-        }
+    private func hostedItem<Content: View>(_ view: Content) -> NSMenuItem {
+        let item = NSMenuItem()
+        let hostingView = NSHostingView(rootView: view)
+        hostingView.setFrameSize(NSSize(width: MenuHeroCard.menuWidth, height: 10))
+        hostingView.layoutSubtreeIfNeeded()
+        let fitting = hostingView.fittingSize
+        hostingView.frame = NSRect(
+            origin: .zero,
+            size: NSSize(width: MenuHeroCard.menuWidth, height: ceil(fitting.height))
+        )
+        item.view = hostingView
         return item
     }
 
@@ -437,8 +588,15 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
     // MARK: - Actions
 
-    @objc private func handleStopKeepAwake() {
-        controller.stopKeepAwake()
+    private func handleHeroQuickAction() {
+        menu.cancelTracking()
+        if !controller.hasCompletedOnboarding {
+            showWelcome()
+        } else if controller.needsCameraSettings {
+            controller.openCameraPrivacySettings()
+        } else if controller.isTemporarilyPaused || !controller.isEnabled {
+            controller.resume()
+        }
     }
 
     @objc private func handleKeepAwakeIndefinite() {

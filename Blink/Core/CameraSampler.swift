@@ -2,13 +2,14 @@
 //  CameraSampler.swift
 //  Blink
 //
-//  Steps B and C: a duty-cycled, one-frame camera check followed by on-device
+//  Steps B and C: a duty-cycled, short burst camera check followed by on-device
 //  Vision face and head-pose analysis.
 //
-//  Each check builds a brand-new AVCaptureSession, runs it only until one
-//  frame captured after exposure settles (~350 ms) arrives, then stops it and
-//  removes its input and output. Nothing camera-related is kept between checks,
-//  so the camera hardware (and its green LED) is fully off between polls.
+//  Each check builds a fresh AVCaptureSession, lets auto-exposure settle
+//  (~350 ms), evaluates up to 3 frames (stopping on the very first frame that
+//  confirms attention so a normal glance takes no extra time while surviving
+//  blinks and slight motion), then stops the session immediately so the camera
+//  hardware (and its green LED) stays completely off between checks.
 //
 //  Threading: everything AVFoundation and Vision related runs on one dedicated
 //  serial utility queue (`workQueue`). Sample buffers come in on a separate
@@ -26,8 +27,12 @@ enum AttentionCheckResult: Sendable, Equatable {
     case attention(yaw: Double, pitch: Double?)
     /// One or more faces found, but none facing the screen.
     case lookingAway(yaw: Double?, pitch: Double?)
-    /// The frame had no face in it.
+    /// The frame had no face in it (and lighting looked sufficient).
     case noFace
+    /// The frame had no face and ambient luma was too dark to see clearly.
+    case tooDark
+    /// Another application is actively using the selected camera (e.g. a video call).
+    case inUseByAnotherApp
     /// The check was cancelled (e.g. the app was paused mid-capture).
     case cancelled
     /// The app doesn't have camera permission.
@@ -36,15 +41,32 @@ enum AttentionCheckResult: Sendable, Equatable {
     case unavailable(String)
 }
 
+struct PoseTestReading: Sendable, Equatable {
+    enum Outcome: Sendable, Equatable {
+        case facingScreen
+        case lookingAway
+        case noFace
+        case tooDark
+        case inUseByAnotherApp
+        case notAuthorized
+        case unavailable(String)
+    }
+
+    let outcome: Outcome
+    let yawDegrees: Int?
+    let pitchDegrees: Int?
+}
+
 final class CameraSampler: @unchecked Sendable {
     // MARK: Attention thresholds
 
-    /// ±0.45 rad ≈ ±25.8°: head turned left or right.
-    static let maxYaw: Double = 0.45
-    /// ±0.5 rad ≈ ±28.6°: head tilted up or down. A bit looser than yaw because a
-    /// laptop camera sits above the screen, so someone reading the lower half
-    /// of the display shows a noticeable downward pitch.
-    static let maxPitch: Double = 0.5
+    /// ±0.65 rad ≈ ±37°: head turned across wide or dual displays.
+    static let maxYaw: Double = 0.65
+    /// ±0.78 rad ≈ ±45°: generous tilt tolerance since webcams sit above the display
+    /// and reading the lower half of the screen angles the head downward.
+    static let maxPitch: Double = 0.78
+    /// Minimum average Y-plane luma (0...255) before reporting low light when no face is found.
+    static let minLumaThreshold: Double = 22
     /// How long to let auto-exposure and white balance settle after the session starts.
     static let exposureSettleDelay: TimeInterval = 0.35
     /// Give up on a frame after this long (on top of the settle delay).
@@ -53,6 +75,10 @@ final class CameraSampler: @unchecked Sendable {
     /// streaming and to settle their exposure than the built-in camera.
     static let externalSettleDelay: TimeInterval = 0.8
     static let externalFrameTimeout: TimeInterval = 5.0
+    /// Number of frames to inspect before concluding nobody is looking.
+    static let maxBurstAttempts = 3
+    /// Brief gap between burst frames when the first frame missed (e.g. mid-blink).
+    static let burstRetryDelay: TimeInterval = 0.14
 
     // MARK: Queues & state
 
@@ -65,18 +91,33 @@ final class CameraSampler: @unchecked Sendable {
 
     // MARK: Public API
 
-    /// Captures one frame and analyses it. Safe to call from any actor; the
-    /// work happens on the private serial queue, so calls never overlap.
-    ///
-    /// - Parameter cameraID: `AVCaptureDevice.uniqueID` of the camera to use,
-    ///   or `nil` for whichever camera macOS prefers right now (this follows
-    ///   a closed lid, an external display's webcam, or a nearby iPhone).
-    func check(cameraID: String? = nil) async -> AttentionCheckResult {
+    /// Captures up to `maxBurstAttempts` frames (stopping immediately on attention)
+    /// and analyses them. Safe to call from any actor; the work happens on the
+    /// private serial queue so calls never overlap.
+    func check(
+        cameraID: String? = nil,
+        maxYaw: Double = CameraSampler.maxYaw,
+        maxPitch: Double = CameraSampler.maxPitch
+    ) async -> AttentionCheckResult {
         await withCheckedContinuation { (continuation: CheckedContinuation<AttentionCheckResult, Never>) in
             workQueue.async {
-                continuation.resume(returning: self.performCheck(cameraID: cameraID))
+                continuation.resume(returning: self.performCheck(
+                    cameraID: cameraID,
+                    maxYaw: maxYaw,
+                    maxPitch: maxPitch
+                ))
             }
         }
+    }
+
+    /// Runs a diagnostic check using the current camera & angle tolerance.
+    func testPose(
+        cameraID: String? = nil,
+        maxYaw: Double = CameraSampler.maxYaw,
+        maxPitch: Double = CameraSampler.maxPitch
+    ) async -> PoseTestReading {
+        let result = await check(cameraID: cameraID, maxYaw: maxYaw, maxPitch: maxPitch)
+        return Self.reading(from: result)
     }
 
     /// Stops a capture that is in progress right away (used when pausing for
@@ -90,7 +131,11 @@ final class CameraSampler: @unchecked Sendable {
 
     // MARK: Capture (runs on workQueue)
 
-    private func performCheck(cameraID: String?) -> AttentionCheckResult {
+    private func performCheck(
+        cameraID: String?,
+        maxYaw: Double,
+        maxPitch: Double
+    ) -> AttentionCheckResult {
         guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
             return .notAuthorized
         }
@@ -104,6 +149,12 @@ final class CameraSampler: @unchecked Sendable {
         } else {
             return .unavailable("No camera found")
         }
+
+        // Avoid interrupting active calls or flashing the LED when another app owns the camera.
+        if device.isInUseByAnotherApplication {
+            return .inUseByAnotherApp
+        }
+
         let isBuiltIn = device.deviceType == .builtInWideAngleCamera
         let settleDelay = isBuiltIn ? Self.exposureSettleDelay : Self.externalSettleDelay
         let frameTimeout = isBuiltIn ? Self.frameTimeout : Self.externalFrameTimeout
@@ -120,10 +171,14 @@ final class CameraSampler: @unchecked Sendable {
         let collector = FrameCollector()
 
         session.beginConfiguration()
-        if session.canSetSessionPreset(.low) {
-            session.sessionPreset = .low
-        } else if session.canSetSessionPreset(.vga640x480) {
+        // 640x480 / medium gives Vision noticeably sharper facial pose accuracy than .low
+        // while staying very fast and low-power.
+        if session.canSetSessionPreset(.vga640x480) {
             session.sessionPreset = .vga640x480
+        } else if session.canSetSessionPreset(.medium) {
+            session.sessionPreset = .medium
+        } else if session.canSetSessionPreset(.low) {
+            session.sessionPreset = .low
         }
 
         guard session.canAddInput(input) else {
@@ -149,10 +204,31 @@ final class CameraSampler: @unchecked Sendable {
 
         setActiveCollector(collector)
 
-        // Power the camera on, let exposure settle, grab one frame.
+        // Power the camera on, let exposure settle, then check up to 3 frames (early-exit on attention).
         session.startRunning()
-        collector.arm(settleDelay: settleDelay)
-        let sampleBuffer = collector.waitForFrame(timeout: settleDelay + frameTimeout)
+        var bestResult: AttentionCheckResult = .unavailable("No frame received from camera")
+
+        for attempt in 0..<Self.maxBurstAttempts {
+            let delay = attempt == 0 ? settleDelay : Self.burstRetryDelay
+            let timeout = attempt == 0 ? (settleDelay + frameTimeout) : 0.65
+            collector.arm(settleDelay: delay)
+            guard let sampleBuffer = collector.waitForFrame(timeout: timeout) else {
+                if collector.isCancelled {
+                    bestResult = .cancelled
+                }
+                break
+            }
+            guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { continue }
+            let result = analyze(pixelBuffer, maxYaw: maxYaw, maxPitch: maxPitch)
+            bestResult = Self.preferResult(result, over: bestResult)
+
+            if case .attention = result { break }
+            if case .unavailable = result { break }
+            if collector.isCancelled {
+                bestResult = .cancelled
+                break
+            }
+        }
 
         // Power the camera off and release everything right away.
         session.stopRunning()
@@ -163,11 +239,7 @@ final class CameraSampler: @unchecked Sendable {
         session.commitConfiguration()
         setActiveCollector(nil)
 
-        if collector.isCancelled { return .cancelled }
-        guard let sampleBuffer, let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
-            return .unavailable("No frame received from camera")
-        }
-        return analyze(pixelBuffer)
+        return collector.isCancelled ? .cancelled : bestResult
     }
 
     private func setActiveCollector(_ collector: FrameCollector?) {
@@ -176,9 +248,27 @@ final class CameraSampler: @unchecked Sendable {
         lock.unlock()
     }
 
+    private static func preferResult(
+        _ candidate: AttentionCheckResult,
+        over current: AttentionCheckResult
+    ) -> AttentionCheckResult {
+        switch (candidate, current) {
+        case (.attention, _): return candidate
+        case (_, .attention): return current
+        case (.lookingAway, .noFace), (.lookingAway, .tooDark), (.lookingAway, .unavailable): return candidate
+        case (.noFace, .tooDark), (.noFace, .unavailable): return candidate
+        case (.tooDark, .unavailable): return candidate
+        default: return candidate
+        }
+    }
+
     // MARK: Vision (runs on workQueue)
 
-    private func analyze(_ pixelBuffer: CVPixelBuffer) -> AttentionCheckResult {
+    private func analyze(
+        _ pixelBuffer: CVPixelBuffer,
+        maxYaw: Double,
+        maxPitch: Double
+    ) -> AttentionCheckResult {
         let request = VNDetectFaceRectanglesRequest()
         // Revision 3 reports yaw, pitch and roll (macOS 12+).
         request.revision = VNDetectFaceRectanglesRequestRevision3
@@ -191,13 +281,15 @@ final class CameraSampler: @unchecked Sendable {
         }
 
         let faces = request.results ?? []
-        guard !faces.isEmpty else { return .noFace }
+        guard !faces.isEmpty else {
+            return Self.isLowLight(pixelBuffer) ? .tooDark : .noFace
+        }
 
         var closest: (yaw: Double?, pitch: Double?)?
         for face in faces {
             let yaw = face.yaw?.doubleValue
             let pitch = face.pitch?.doubleValue
-            if Self.isFacingScreen(yaw: yaw, pitch: pitch) {
+            if Self.isFacingScreen(face: face, yaw: yaw, pitch: pitch, maxYaw: maxYaw, maxPitch: maxPitch) {
                 return .attention(yaw: yaw ?? 0, pitch: pitch)
             }
             // Remember the face closest to facing the screen, to show in the UI.
@@ -208,24 +300,102 @@ final class CameraSampler: @unchecked Sendable {
         return .lookingAway(yaw: closest?.yaw, pitch: closest?.pitch)
     }
 
-    static func isFacingScreen(yaw: Double?, pitch: Double?) -> Bool {
-        // Without a yaw value we can't confirm attention, so fail safe (let the display sleep).
-        guard let yaw, abs(yaw) <= maxYaw else { return false }
-        if let pitch, abs(pitch) > maxPitch { return false }
-        return true
+    static func isFacingScreen(
+        face: VNFaceObservation? = nil,
+        yaw: Double?,
+        pitch: Double?,
+        maxYaw: Double = CameraSampler.maxYaw,
+        maxPitch: Double = CameraSampler.maxPitch
+    ) -> Bool {
+        if let yaw {
+            guard abs(yaw) <= maxYaw else { return false }
+            if let pitch, abs(pitch) > maxPitch { return false }
+            return true
+        }
+
+        // Rarely, Vision omits `yaw` on a high-confidence, roughly centered face.
+        // Accept that as facing screen when confidence is strong rather than dropping the check.
+        if let face, face.confidence >= 0.85 {
+            let box = face.boundingBox
+            let isCentered = (0.18...0.82).contains(box.midX) && box.width >= 0.10
+            if isCentered, (pitch.map { abs($0) <= maxPitch } ?? true) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func isLowLight(_ pixelBuffer: CVPixelBuffer) -> Bool {
+        guard CVPixelBufferGetPlaneCount(pixelBuffer) > 0 else { return false }
+        CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+
+        guard let baseAddress = CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 0) else { return false }
+        let width = CVPixelBufferGetWidthOfPlane(pixelBuffer, 0)
+        let height = CVPixelBufferGetHeightOfPlane(pixelBuffer, 0)
+        let bytesPerRow = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 0)
+        guard width > 0, height > 0, bytesPerRow >= width else { return false }
+
+        let bytes = baseAddress.assumingMemoryBound(to: UInt8.self)
+        let stepX = max(1, width / 24)
+        let stepY = max(1, height / 24)
+        var total = 0
+        var count = 0
+
+        for y in stride(from: 0, to: height, by: stepY) {
+            let rowOffset = y * bytesPerRow
+            for x in stride(from: 0, to: width, by: stepX) {
+                total += Int(bytes[rowOffset + x])
+                count += 1
+            }
+        }
+        guard count > 0 else { return false }
+        return Double(total) / Double(count) < minLumaThreshold
+    }
+
+    private static func reading(from result: AttentionCheckResult) -> PoseTestReading {
+        func degrees(_ radians: Double?) -> Int? {
+            radians.map { Int(($0 * 180 / .pi).rounded()) }
+        }
+        switch result {
+        case .attention(let yaw, let pitch):
+            return PoseTestReading(
+                outcome: .facingScreen,
+                yawDegrees: degrees(yaw),
+                pitchDegrees: degrees(pitch)
+            )
+        case .lookingAway(let yaw, let pitch):
+            return PoseTestReading(
+                outcome: .lookingAway,
+                yawDegrees: degrees(yaw),
+                pitchDegrees: degrees(pitch)
+            )
+        case .noFace:
+            return PoseTestReading(outcome: .noFace, yawDegrees: nil, pitchDegrees: nil)
+        case .tooDark:
+            return PoseTestReading(outcome: .tooDark, yawDegrees: nil, pitchDegrees: nil)
+        case .inUseByAnotherApp:
+            return PoseTestReading(outcome: .inUseByAnotherApp, yawDegrees: nil, pitchDegrees: nil)
+        case .notAuthorized:
+            return PoseTestReading(outcome: .notAuthorized, yawDegrees: nil, pitchDegrees: nil)
+        case .cancelled:
+            return PoseTestReading(outcome: .unavailable("Cancelled"), yawDegrees: nil, pitchDegrees: nil)
+        case .unavailable(let reason):
+            return PoseTestReading(outcome: .unavailable(reason), yawDegrees: nil, pitchDegrees: nil)
+        }
     }
 }
 
 // MARK: - FrameCollector
 
-/// Delegate for one capture attempt. Keeps the most recent frame and signals
-/// once a frame arrives that was captured after the exposure settle delay.
+/// Delegate for one burst capture attempt. Supports arming repeatedly to grab
+/// settled frames while the session stays warm.
 private final class FrameCollector: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
     private let lock = NSLock()
-    private let semaphore = DispatchSemaphore(value: 0)
-    private var acceptAfterNanos: UInt64?
+    private var semaphore = DispatchSemaphore(value: 0)
+    private var acceptAfterNanos: UInt64 = 0
     private var latestFrame: CMSampleBuffer?
-    private var finished = false
+    private var awaitingFrame = false
     private var cancelled = false
 
     var isCancelled: Bool {
@@ -236,27 +406,34 @@ private final class FrameCollector: NSObject, AVCaptureVideoDataOutputSampleBuff
 
     func arm(settleDelay: TimeInterval) {
         lock.lock()
-        acceptAfterNanos = DispatchTime.now().uptimeNanoseconds + UInt64(settleDelay * 1_000_000_000)
+        semaphore = DispatchSemaphore(value: 0)
+        latestFrame = nil
+        awaitingFrame = !cancelled
+        acceptAfterNanos = DispatchTime.now().uptimeNanoseconds + UInt64(max(0, settleDelay) * 1_000_000_000)
         lock.unlock()
     }
 
     func cancel() {
         lock.lock()
-        let shouldSignal = !finished
-        finished = true
+        let shouldSignal = awaitingFrame
+        awaitingFrame = false
         cancelled = true
+        let sem = semaphore
         lock.unlock()
-        if shouldSignal { semaphore.signal() }
+        if shouldSignal { sem.signal() }
     }
 
-    /// Blocks the calling (work) queue until a settled frame arrives, the
-    /// attempt is cancelled, or the timeout passes. On timeout, returns the
-    /// latest unsettled frame if there is one.
+    /// Blocks the calling (work) queue until a frame captured after `acceptAfterNanos`
+    /// arrives, the attempt is cancelled, or the timeout passes. On timeout, returns
+    /// the latest unsettled frame if one arrived.
     func waitForFrame(timeout: TimeInterval) -> CMSampleBuffer? {
-        _ = semaphore.wait(timeout: .now() + timeout)
+        lock.lock()
+        let sem = semaphore
+        lock.unlock()
+        _ = sem.wait(timeout: .now() + timeout)
         lock.lock()
         defer { lock.unlock() }
-        finished = true
+        awaitingFrame = false
         return cancelled ? nil : latestFrame
     }
 
@@ -266,17 +443,17 @@ private final class FrameCollector: NSObject, AVCaptureVideoDataOutputSampleBuff
         from connection: AVCaptureConnection
     ) {
         lock.lock()
-        guard !finished else {
+        guard awaitingFrame, !cancelled else {
             lock.unlock()
             return
         }
         latestFrame = sampleBuffer
-        var shouldSignal = false
-        if let acceptAfterNanos, DispatchTime.now().uptimeNanoseconds >= acceptAfterNanos {
-            finished = true
-            shouldSignal = true
+        var semToSignal: DispatchSemaphore?
+        if DispatchTime.now().uptimeNanoseconds >= acceptAfterNanos {
+            awaitingFrame = false
+            semToSignal = semaphore
         }
         lock.unlock()
-        if shouldSignal { semaphore.signal() }
+        semToSignal?.signal()
     }
 }
