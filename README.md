@@ -88,9 +88,10 @@ Blink checks GitHub Releases automatically on launch (and periodically in the ba
 
 | Feature | What It Does |
 |---|---|
-| 🐾 **Notch Buddy Mascots** | Optional seamless pitch-black notch companion (**Blinky**, **Mochi**, **Pip**, **Boba**, or **Astro**) that peeks only during inactivity — on checks, Keep Awake (`caffeinated`), and idle moments. |
-| 👁️ **Menu Bar Native** | Built directly on AppKit `NSStatusItem` (`LSUIElement`, fixed width, stable `autosaveName`, full Accessibility support) so it works reliably with **Hidden Bar**, **Ice**, and **Bartender**. At-a-glance icons: `eye.fill` (keeping screen awake), `eye` (watching), `eye.slash` (paused), `cup.and.saucer.fill` (Keep Awake active). |
-| ☕ **Keep Awake & Smart Triggers** | Hold your display awake and prevent screen lock indefinitely or for a chosen duration (`15 m – 5 h` or custom), optionally prevent system idle sleep, auto-end on low battery, and auto-activate when plugged in, connected to an external monitor, or while selected apps are running. |
+| 🐾 **Notch Buddy Mascots** | Optional seamless `#000000` hardware-notch companion (**Blinky**, **Mochi**, **Pip**, **Boba**, or **Astro**) that peeks **only during inactivity** — on checks, Keep Awake (`caffeinated`), and idle moments, with live preview in Onboarding & Settings. |
+| 👁️ **Interactive Menu Bar** | Built directly on AppKit `NSStatusItem` (`LSUIElement`, stable `autosaveName`, full Accessibility support) for **Hidden Bar**, **Ice**, and **Bartender**. Features stay-open **Keep Awake** duration pills & `+15m` extend, optional live countdown beside the icon, right-click quick toggle, icon style presets (`Dynamic`, `Always Eye`, `Always Cup`), and daily stats. |
+| ☕ **Keep Awake & Smart Triggers** | Hold your display awake and prevent screen lock indefinitely or for a chosen duration (`15 m – 5 h` or custom), optionally prevent system idle sleep, auto-end on low battery, one-click **Snooze 1h / Resume**, and auto-activate on AC power, external displays, or running apps. |
+| 🎯 **Smart Pose & Call Guard** | 3-frame smart burst capture (`640×480`), configurable **Strict / Standard / Wide** viewing angles with an in-app **Test Pose** calibrator, active video-call guard (never interrupts FaceTime/Zoom), and low-light awareness. |
 | 🧭 **6-Step Welcome Guide** | Walks you through setup (*Welcome → How it works → Camera access → When should Blink look? → Meet your notch buddy → Ready*). Blink never requests the camera until you complete it. |
 | 📷 **Smart Camera Picker** | **Automatic** follows `AVCaptureDevice.systemPreferredCamera` (seamlessly switching to an external display webcam when your lid is closed or a Continuity Camera iPhone), or lock to any camera. |
 | 🔋 **Battery Safeguards** | Automatically pauses in Low Power Mode, below 20% battery, when the screen is locked, or optionally whenever unplugged — and resumes automatically on AC power. |
@@ -140,7 +141,7 @@ Head to **Settings › Detection › Camera** (or the **Camera** submenu in the 
 ### 🧠 Architecture & Concurrency
 
 - **Strict Swift 6 concurrency:** Built with `SWIFT_STRICT_CONCURRENCY=complete` and `SWIFT_TREAT_WARNINGS_AS_ERRORS=YES`.
-- **`@MainActor` state:** [`AttentionController`](Blink/Core/AttentionController.swift), [`AppUpdater`](Blink/Core/AppUpdater.swift), [`StatusBarController`](Blink/App/StatusBarController.swift), [`KeepAwakeMonitor`](Blink/Core/KeepAwakeMonitor.swift), [`DisplaySleepAssertion`](Blink/Core/DisplaySleepAssertion.swift), and [`PowerMonitor`](Blink/Core/PowerMonitor.swift) drive `@Observable` UI state.
+- **`@MainActor` state:** [`AttentionController`](Blink/Core/AttentionController.swift), [`AppUpdater`](Blink/Core/AppUpdater.swift), [`StatusBarController`](Blink/App/StatusBarController.swift), [`NotchMascotController`](Blink/Views/NotchMascotWindow.swift), [`KeepAwakeMonitor`](Blink/Core/KeepAwakeMonitor.swift), [`DisplaySleepAssertion`](Blink/Core/DisplaySleepAssertion.swift), and [`PowerMonitor`](Blink/Core/PowerMonitor.swift) drive `@Observable` UI state.
 - **Off-main capture pipeline:** [`CameraSampler`](Blink/Core/CameraSampler.swift) isolates all `AVFoundation` and `Vision` work on private serial queues; only `Sendable` [`AttentionCheckResult`](Blink/Core/CameraSampler.swift) values cross back to the main actor.
 - **Battery-first loop:** The state machine sleeps until the next meaningful deadline (up to 30 s in Before-sleep mode) instead of polling at a fixed rate, coalesces rapid slider edits, and respects Reduce Motion.
 
