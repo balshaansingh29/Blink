@@ -1,0 +1,912 @@
+//
+//  AttentionController.swift
+//  Blink
+//
+//  The ultra-low-power state machine. All UI-facing state lives here on the main actor.
+//
+//      ┌────────────┐ idle < threshold  ┌──────────────────────────────┐
+//      │ User Active│◀──────────────────│ any state (not paused)       │
+//      │ camera OFF │                   └──────────────────────────────┘
+//      │ no assert. │
+//      └─────┬──────┘ idle ≥ threshold
+//            ▼
+//      ┌────────────┐ every pollInterval: 1 frame → Vision
+//      │  Polling   │──── attention ────▶ hold IOPMAssertion ("Attention Confirmed")
+//      │ (duty-cyc.)│──── no attention ─▶ if holding: start grace timer;
+//      └────────────┘                       grace expired → release assertion
+//
+//  Two modes:
+//   • Before sleep (default): the camera stays off until shortly before macOS
+//     would dim and sleep the display. One frame is taken; if the user is
+//     looking, the system idle timer is reset (IOPMAssertionDeclareUserActivity),
+//     so the camera light flashes about once per sleep timeout.
+//   • Continuous: the duty-cycled loop above, which holds an assertion.
+//
+//  Paused (setup not finished, manual or timed pause, Low Power Mode,
+//  battery < 20%, camera denied) overrides everything: the camera is stopped
+//  and the assertion released immediately.
+//
+
+import AppKit
+import AVFoundation
+import Foundation
+import Observation
+import ServiceManagement
+
+enum PauseReason: Equatable {
+    case setup
+    case manual
+    case timed(until: Date)
+    case onBattery
+    case lowPowerMode
+    case lowBattery(percent: Int)
+    case cameraDenied
+    case cameraRestricted
+}
+
+enum MonitorStatus: Equatable {
+    case starting
+    case paused(PauseReason)
+    case userActive
+    case idleMonitoring
+    case polling
+    case attentionConfirmed
+    case gracePeriod(remaining: Int)
+    case noAttention
+    case displayAsleep
+    case screenLocked
+    case cameraUnavailable(String)
+    /// "Before sleep" mode: waiting for the pre-sleep window.
+    case watching(checkIn: Int)
+    case sleepSettingOff
+    case heldByOtherApp
+}
+
+/// Broad category of the current status, used for colour and iconography.
+enum StatusKind {
+    case holding      // display is being kept awake
+    case monitoring   // running, camera mostly off
+    case paused
+    case warning
+}
+
+/// One-tap timing presets shown in onboarding and Settings.
+enum DetectionPreset: String, CaseIterable, Identifiable {
+    case relaxed, balanced, responsive
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .relaxed: return "Relaxed"
+        case .balanced: return "Balanced"
+        case .responsive: return "Responsive"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .relaxed: return "Fewest camera checks, longest battery life"
+        case .balanced: return "Recommended for most people"
+        case .responsive: return "Reacts quickly when you look away"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .relaxed: return "leaf"
+        case .balanced: return "scale.3d"
+        case .responsive: return "bolt"
+        }
+    }
+
+    /// (idle threshold, poll interval, grace period) in seconds.
+    var values: (idle: Double, poll: Double, grace: Double) {
+        switch self {
+        case .relaxed: return (30, 6, 12)
+        case .balanced: return (20, 4, 8)
+        case .responsive: return (10, 3, 5)
+        }
+    }
+}
+
+/// When Blink is allowed to use the camera.
+enum DetectionMode: String, CaseIterable, Identifiable {
+    case beforeSleep, continuous
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .beforeSleep: return "Before sleep"
+        case .continuous: return "Continuous"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .beforeSleep: return "One check just before your display would sleep. The camera light flashes only every few minutes."
+        case .continuous: return "A check every few seconds once you're idle. Reacts faster, but the camera light blinks often."
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .beforeSleep: return "moon.zzz"
+        case .continuous: return "waveform.path.ecg"
+        }
+    }
+
+    var badge: String? {
+        self == .beforeSleep ? "Recommended" : nil
+    }
+}
+
+@MainActor
+@Observable
+final class AttentionController {
+    // MARK: Constants
+
+    static let lowBatteryThreshold = 20
+    /// How often input idle time is checked while the user is active (Step A).
+    static let inputCheckInterval: TimeInterval = 2
+    /// How often to re-check while paused or while the display is asleep.
+    static let pausedCheckInterval: TimeInterval = 5
+
+    static let idleThresholdRange: ClosedRange<Double> = 5...120
+    static let pollIntervalRange: ClosedRange<Double> = 2...15
+    static let gracePeriodRange: ClosedRange<Double> = 2...30
+    static let leadTimeRange: ClosedRange<Double> = 15...90
+    static let sleepOverrideChoices = [1, 2, 3, 5, 10, 15, 20, 30]
+
+    static let automaticCamera = "auto"
+    /// Input within this many seconds counts as "the user is here" in Before-sleep mode.
+    static let activeWindow: TimeInterval = 10
+    /// Used when the system's display-sleep setting can't be read: err on the short side.
+    static let assumedSleepSeconds: TimeInterval = 120
+    static let sleepSettingRefreshInterval: TimeInterval = 300
+    static let maxWindowChecks = 2
+    /// Longest the loop sleeps while waiting for the pre-sleep window.
+    static let watchPollCap: TimeInterval = 30
+
+    private enum Keys {
+        static let enabled = "enabled"
+        static let idleThreshold = "idleThreshold"
+        static let pollInterval = "pollInterval"
+        static let gracePeriod = "gracePeriod"
+        static let pauseOnLowPower = "pauseOnLowPower"
+        static let pauseOnBattery = "pauseOnBattery"
+        static let onboardingComplete = "onboardingComplete"
+        static let detectionMode = "detectionMode"
+        static let leadTime = "leadTime"
+        static let selectedCamera = "selectedCamera"
+        static let sleepOverrideMinutes = "sleepOverrideMinutes"
+    }
+
+    // MARK: Settings (persisted)
+
+    var isEnabled: Bool {
+        didSet {
+            persist(isEnabled, Keys.enabled)
+            if isEnabled { pausedUntil = nil }
+            settingsChanged()
+        }
+    }
+
+    /// Seconds of no keyboard or mouse input before the camera is used at all.
+    var idleThreshold: Double {
+        didSet { persist(idleThreshold, Keys.idleThreshold); settingsChanged() }
+    }
+
+    /// Seconds between single-frame camera checks once the user is idle.
+    var pollInterval: Double {
+        didSet { persist(pollInterval, Keys.pollInterval); settingsChanged() }
+    }
+
+    /// Seconds of continuous "no attention" before the display may sleep.
+    var gracePeriod: Double {
+        didSet { persist(gracePeriod, Keys.gracePeriod); settingsChanged() }
+    }
+
+    var pauseOnLowPower: Bool {
+        didSet { persist(pauseOnLowPower, Keys.pauseOnLowPower); settingsChanged() }
+    }
+
+    /// Pause whenever the Mac is running on battery, at any charge level.
+    var pauseOnBattery: Bool {
+        didSet { persist(pauseOnBattery, Keys.pauseOnBattery); settingsChanged() }
+    }
+
+    var detectionMode: DetectionMode {
+        didSet {
+            persist(detectionMode.rawValue, Keys.detectionMode)
+            releaseHold()
+            resetSleepWindow()
+            lastPollAt = nil
+            settingsChanged()
+        }
+    }
+
+    /// Before-sleep mode: seconds before the display would sleep to take the first check.
+    var leadTime: Double {
+        didSet { persist(leadTime, Keys.leadTime); settingsChanged() }
+    }
+
+    /// `AVCaptureDevice.uniqueID`, or `automaticCamera`.
+    var selectedCameraID: String {
+        didSet { persist(selectedCameraID, Keys.selectedCamera) }
+    }
+
+    /// Display-sleep minutes to assume instead of the system's setting. 0 = match the system.
+    var sleepOverrideMinutes: Int {
+        didSet { persist(sleepOverrideMinutes, Keys.sleepOverrideMinutes); settingsChanged() }
+    }
+
+    /// Monitoring (and the camera permission prompt) waits until onboarding is done.
+    private(set) var hasCompletedOnboarding: Bool
+
+    // MARK: Observable runtime state
+
+    private(set) var status: MonitorStatus = .starting
+    private(set) var isHoldingDisplayAwake = false
+    private(set) var cameraAuthorization: AVAuthorizationStatus
+    private(set) var power: PowerState
+    private(set) var lastCheckSummary: String? = nil
+    private(set) var pausedUntil: Date? = nil
+    private(set) var launchAtLogin: Bool
+    private(set) var launchAtLoginError: String? = nil
+    /// Minutes until display sleep as reported by macOS (0 = never, nil = couldn't read).
+    private(set) var detectedSleepMinutes: Int? = nil
+    private(set) var hasReadSleepSetting = false
+    let cameraCatalog = CameraCatalog()
+
+    // Today's stats (kept in memory only).
+    private(set) var checksToday = 0
+    private(set) var heldSecondsToday: TimeInterval = 0
+
+    // MARK: Internals
+
+    private let assertion = DisplaySleepAssertion()
+    private let sampler = CameraSampler()
+    private let powerMonitor = PowerMonitor()
+    @ObservationIgnored private var loopTask: Task<Void, Never>? = nil
+    @ObservationIgnored private var restartTask: Task<Void, Never>? = nil
+    @ObservationIgnored private var lastPollAt: TimeInterval? = nil
+    @ObservationIgnored private var graceStartedAt: TimeInterval? = nil
+    @ObservationIgnored private var holdStartedAt: TimeInterval? = nil
+    @ObservationIgnored private var statsDay = Calendar.current.startOfDay(for: Date())
+    @ObservationIgnored private var hasRequestedCameraAccess = false
+    @ObservationIgnored private var sleepReadAt: TimeInterval? = nil
+    @ObservationIgnored private var lastDeclaredAt: TimeInterval? = nil
+    @ObservationIgnored private var lastWindowCheckAt: TimeInterval? = nil
+    @ObservationIgnored private var windowChecks = 0
+
+    // MARK: Init
+
+    init() {
+        let defaults = UserDefaults.standard
+        defaults.register(defaults: [
+            Keys.enabled: true,
+            Keys.idleThreshold: 20.0,
+            Keys.pollInterval: 4.0,
+            Keys.gracePeriod: 8.0,
+            Keys.pauseOnLowPower: true,
+            Keys.pauseOnBattery: false,
+            Keys.onboardingComplete: false,
+            Keys.detectionMode: DetectionMode.beforeSleep.rawValue,
+            Keys.leadTime: 30.0,
+            Keys.selectedCamera: Self.automaticCamera,
+            Keys.sleepOverrideMinutes: 0,
+        ])
+        isEnabled = defaults.bool(forKey: Keys.enabled)
+        idleThreshold = Self.clamp(defaults.double(forKey: Keys.idleThreshold), to: Self.idleThresholdRange)
+        pollInterval = Self.clamp(defaults.double(forKey: Keys.pollInterval), to: Self.pollIntervalRange)
+        gracePeriod = Self.clamp(defaults.double(forKey: Keys.gracePeriod), to: Self.gracePeriodRange)
+        pauseOnLowPower = defaults.bool(forKey: Keys.pauseOnLowPower)
+        pauseOnBattery = defaults.bool(forKey: Keys.pauseOnBattery)
+        hasCompletedOnboarding = defaults.bool(forKey: Keys.onboardingComplete)
+        detectionMode = DetectionMode(rawValue: defaults.string(forKey: Keys.detectionMode) ?? "") ?? .beforeSleep
+        leadTime = Self.clamp(defaults.double(forKey: Keys.leadTime), to: Self.leadTimeRange)
+        selectedCameraID = defaults.string(forKey: Keys.selectedCamera) ?? Self.automaticCamera
+        sleepOverrideMinutes = defaults.integer(forKey: Keys.sleepOverrideMinutes)
+        cameraAuthorization = AVCaptureDevice.authorizationStatus(for: .video)
+        power = PowerState.current()
+        launchAtLogin = SMAppService.mainApp.status == .enabled
+
+        powerMonitor.onChange = { [weak self] newState in
+            self?.powerChanged(newState)
+        }
+
+        startLoop()
+    }
+
+    // MARK: Derived UI state
+
+    var menuBarSymbol: String {
+        if case .paused = status { return "eye.slash" }
+        return isHoldingDisplayAwake ? "eye.fill" : "eye"
+    }
+
+    /// Short human status, e.g. "Attention Confirmed".
+    var statusTitle: String {
+        switch status {
+        case .starting: return "Starting…"
+        case .paused(.setup): return "Finish Setup"
+        case .paused(.manual): return "Paused"
+        case .paused(.timed(let until)): return "Paused until \(until.formatted(date: .omitted, time: .shortened))"
+        case .paused(.onBattery): return "Paused - On Battery"
+        case .paused(.lowPowerMode): return "Paused - Low Power Mode"
+        case .paused(.lowBattery(let percent)): return "Paused - Low Battery (\(percent)%)"
+        case .paused(.cameraDenied): return "Paused - Camera Access Denied"
+        case .paused(.cameraRestricted): return "Paused - Camera Restricted"
+        case .userActive: return "User Active (Input)"
+        case .idleMonitoring: return "Idle Monitoring"
+        case .polling: return "Polling Camera"
+        case .attentionConfirmed: return "Attention Confirmed"
+        case .gracePeriod(let remaining): return "Look-Away Grace (\(remaining)s left)"
+        case .noAttention: return "No Attention - Display May Sleep"
+        case .displayAsleep: return "Display Asleep"
+        case .screenLocked: return "Screen Locked"
+        case .cameraUnavailable: return "Camera Unavailable"
+        case .watching: return "Idle Monitoring"
+        case .sleepSettingOff: return "Display Sleep Is Off"
+        case .heldByOtherApp: return "Display Held On By Another App"
+        }
+    }
+
+    /// Status line as shown in the menu, e.g. "Status: Attention Confirmed".
+    var statusText: String { "Status: \(statusTitle)" }
+
+    var detailText: String? {
+        switch status {
+        case .cameraUnavailable(let reason): return reason
+        case .userActive:
+            return detectionMode == .continuous
+                ? "Camera off. Checks start after \(Int(idleThreshold)) s without input."
+                : "Camera off while you're using your Mac."
+        case .watching(let checkIn):
+            return "Camera off. Next check in \(Self.formatDuration(checkIn)), just before your display would sleep."
+        case .sleepSettingOff: return "Your Mac never sleeps the display, so there's nothing to extend."
+        case .heldByOtherApp: return "Another app is already keeping the display on. Camera stays off."
+        case .paused(.setup): return "Open the welcome guide to get started."
+        case .paused(.onBattery): return "Resumes automatically when you plug in."
+        case .paused(.lowPowerMode), .paused(.lowBattery(_)): return "Resumes automatically when power allows."
+        case .paused(.cameraDenied), .paused(.cameraRestricted): return "Allow camera access in System Settings."
+        case .paused: return nil
+        default: return lastCheckSummary
+        }
+    }
+
+    var statusKind: StatusKind {
+        switch status {
+        case .paused(.cameraDenied), .paused(.cameraRestricted), .paused(.setup), .cameraUnavailable(_): return .warning
+        case .paused: return .paused
+        default: return isHoldingDisplayAwake ? .holding : .monitoring
+        }
+    }
+
+    var needsCameraSettings: Bool {
+        cameraAuthorization == .denied || cameraAuthorization == .restricted
+    }
+
+    var isTemporarilyPaused: Bool { pausedUntil != nil }
+
+    /// The preset matching the current values, or nil for custom values.
+    var activePreset: DetectionPreset? {
+        DetectionPreset.allCases.first {
+            $0.values.idle == idleThreshold && $0.values.poll == pollInterval && $0.values.grace == gracePeriod
+        }
+    }
+
+    /// Time the display has been held awake today, including the current hold.
+    var heldDurationToday: TimeInterval {
+        heldSecondsToday + (holdStartedAt.map { Self.uptime() - $0 } ?? 0)
+    }
+
+    var todaySummary: String {
+        let minutes = Int(heldDurationToday / 60)
+        let held = minutes < 1 ? "under a minute" : "\(minutes) min"
+        return "Today: screen kept on \(held) · \(checksToday) camera checks"
+    }
+
+    // MARK: Display sleep & camera selection
+
+    /// Seconds of inactivity before macOS sleeps the display, or nil if it never does.
+    var effectiveSleepTimeout: TimeInterval? {
+        if sleepOverrideMinutes > 0 { return Double(sleepOverrideMinutes) * 60 }
+        switch detectedSleepMinutes {
+        case 0?: return nil
+        case let minutes?: return Double(minutes) * 60
+        case nil: return Self.assumedSleepSeconds
+        }
+    }
+
+    /// True when the system setting couldn't be read and no override is set.
+    var sleepTimeoutIsAssumed: Bool {
+        sleepOverrideMinutes == 0 && hasReadSleepSetting && detectedSleepMinutes == nil
+    }
+
+    var systemSleepDescription: String {
+        switch detectedSleepMinutes {
+        case 0?: return "never"
+        case let minutes?: return "\(minutes) min"
+        case nil: return hasReadSleepSetting ? "couldn't read, assuming 2 min" : "reading…"
+        }
+    }
+
+    /// Camera to pass to the sampler; nil means "whatever macOS prefers".
+    var resolvedCameraID: String? {
+        guard selectedCameraID != Self.automaticCamera,
+              cameraCatalog.option(withID: selectedCameraID) != nil
+        else { return nil }
+        return selectedCameraID
+    }
+
+    func refreshDisplaySleepSetting() async {
+        detectedSleepMinutes = await DisplaySleepSettings.readMinutes()
+        hasReadSleepSetting = true
+        sleepReadAt = Self.uptime()
+    }
+
+    /// For views: re-read the setting (and the camera list) when a window opens.
+    func refreshEnvironment() {
+        cameraCatalog.refresh()
+        Task { [weak self] in
+            await self?.refreshDisplaySleepSetting()
+        }
+    }
+
+    // MARK: User actions
+
+    func apply(_ preset: DetectionPreset) {
+        let values = preset.values
+        idleThreshold = values.idle
+        pollInterval = values.poll
+        gracePeriod = values.grace
+    }
+
+    func pause(for duration: TimeInterval) {
+        pausedUntil = Date().addingTimeInterval(duration)
+        settingsChanged()
+    }
+
+    func resume() {
+        pausedUntil = nil
+        if isEnabled { settingsChanged() } else { isEnabled = true }
+    }
+
+    func completeOnboarding() {
+        hasCompletedOnboarding = true
+        persist(true, Keys.onboardingComplete)
+        settingsChanged()
+    }
+
+    func setLaunchAtLogin(_ enabled: Bool) {
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+            launchAtLoginError = nil
+        } catch {
+            launchAtLoginError = error.localizedDescription
+        }
+        launchAtLogin = SMAppService.mainApp.status == .enabled
+    }
+
+    func openCameraPrivacySettings() {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera") else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    /// Re-reads camera permission (e.g. when a window opens, in case the user
+    /// just changed it in System Settings).
+    func refreshCameraAuthorization() {
+        let current = AVCaptureDevice.authorizationStatus(for: .video)
+        guard current != cameraAuthorization else { return }
+        cameraAuthorization = current
+        settingsChanged()
+    }
+
+    /// Shows the system camera prompt (only if the user hasn't answered it yet).
+    func requestCameraAccess() {
+        guard cameraAuthorization == .notDetermined, !hasRequestedCameraAccess else { return }
+        hasRequestedCameraAccess = true
+        Task { [weak self] in
+            _ = await AVCaptureDevice.requestAccess(for: .video)
+            self?.hasRequestedCameraAccess = false
+            self?.refreshCameraAuthorization()
+        }
+    }
+
+    // MARK: State machine loop
+
+    private func settingsChanged() {
+        if let reason = currentPauseReason() {
+            enterPaused(reason)
+        }
+        // Coalesce rapid changes (e.g. dragging a slider) into one loop restart.
+        restartTask?.cancel()
+        restartTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            self?.startLoop()
+        }
+    }
+
+    /// Assigns the status only when it actually changed, so SwiftUI doesn't
+    /// re-render the menu and windows on every idle tick.
+    private func setStatus(_ newStatus: MonitorStatus) {
+        if status != newStatus { status = newStatus }
+    }
+
+    private func powerChanged(_ newState: PowerState) {
+        power = newState
+        sleepReadAt = nil   // the display-sleep timeout differs between battery and adapter
+        settingsChanged()
+    }
+
+    private func startLoop() {
+        loopTask?.cancel()
+        loopTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                let delay = await self.tick()
+                if Task.isCancelled { return }
+                try? await Task.sleep(for: .seconds(delay))
+            }
+        }
+    }
+
+    /// Runs one step of the state machine and returns how long to wait before the next one.
+    private func tick() async -> TimeInterval {
+        rollStatsIfNewDay()
+        let authorization = AVCaptureDevice.authorizationStatus(for: .video)
+        if authorization != cameraAuthorization { cameraAuthorization = authorization }
+        if let until = pausedUntil, Date() >= until {
+            pausedUntil = nil
+        }
+        if hasCompletedOnboarding && isEnabled && cameraAuthorization == .notDetermined {
+            requestCameraAccess()
+        }
+
+        // 0. Safeguards: setup, manual or timed pause, power, permissions.
+        if let reason = currentPauseReason() {
+            enterPaused(reason)
+            if let until = pausedUntil {
+                return max(0.5, min(Self.pausedCheckInterval, until.timeIntervalSinceNow))
+            }
+            return Self.pausedCheckInterval
+        }
+
+        // Never poll the camera or hold the display while it's locked or asleep.
+        if SessionState.isScreenLocked() {
+            resetActivity(to: .screenLocked)
+            return Self.inputCheckInterval
+        }
+        if SessionState.isMainDisplayAsleep() {
+            resetActivity(to: .displayAsleep)
+            return Self.inputCheckInterval
+        }
+
+        // A. Input idle detection: camera off and no assertion while the user is typing or moving the mouse.
+        let hidIdle = InputIdleMonitor.secondsSinceLastInput()
+        if detectionMode == .beforeSleep {
+            return await tickBeforeSleep(hidIdle: hidIdle)
+        }
+        let idle = hidIdle
+        if idle < idleThreshold {
+            resetActivity(to: .userActive)
+            // Wake up exactly when the idle threshold will be crossed, but at least every 2 s.
+            return max(0.25, min(Self.inputCheckInterval, idleThreshold - idle))
+        }
+
+        // D. Grace period expiry (checked between polls too, so release happens on time).
+        let now = Self.uptime()
+        if let started = graceStartedAt, now - started >= gracePeriod {
+            releaseHold()
+            setStatus(.noAttention)
+        }
+
+        // B + C. Duty-cycled single-frame check.
+        let pollDue = lastPollAt.map { now - $0 >= pollInterval } ?? true
+        if pollDue {
+            lastPollAt = now
+            setStatus(.polling)
+            let result = await sampler.check(cameraID: resolvedCameraID)
+
+            // State may have changed while the camera was running.
+            if Task.isCancelled { return 0 }
+            if let reason = currentPauseReason() {
+                enterPaused(reason)
+                return Self.pausedCheckInterval
+            }
+            if result != .cancelled { checksToday += 1 }
+            handle(result, at: Self.uptime())
+        } else {
+            refreshWaitingStatus(at: now)
+        }
+
+        return nextDelay(at: Self.uptime())
+    }
+
+    // MARK: Before-sleep mode
+
+    /// Stay dark until shortly before macOS would dim and sleep the display,
+    /// then take one frame. If the user is looking, reset the system idle timer.
+    private func tickBeforeSleep(hidIdle: TimeInterval) async -> TimeInterval {
+        // Typing or moving the mouse: camera off, nothing to extend.
+        if hidIdle < Self.activeWindow {
+            resetActivity(to: .userActive)
+            resetSleepWindow()
+            return max(0.5, Self.activeWindow - hidIdle)
+        }
+
+        let now = Self.uptime()
+        if sleepReadAt.map({ now - $0 > Self.sleepSettingRefreshInterval }) ?? true {
+            await refreshDisplaySleepSetting()
+            if Task.isCancelled { return 0 }
+        }
+
+        guard let timeout = effectiveSleepTimeout else {
+            resetActivity(to: .sleepSettingOff)
+            resetSleepWindow()
+            return 30
+        }
+        if DisplaySleepAssertion.isDisplayHeldAwakeByAnyone() {
+            resetActivity(to: .heldByOtherApp)
+            resetSleepWindow()
+            return Self.watchPollCap
+        }
+
+        // Our own "idle clock": declaring user activity resets macOS's timer,
+        // but not the HID idle time, so track the reset ourselves.
+        let sinceDeclared = lastDeclaredAt.map { now - $0 } ?? .infinity
+        let idle = min(hidIdle, sinceDeclared)
+        let checkpoint = checkpointIdle(for: timeout)
+
+        if idle < checkpoint {
+            let remaining = checkpoint - idle
+            setStatus(isHoldingDisplayAwake ? .attentionConfirmed : .watching(checkIn: Int(remaining.rounded(.up))))
+            return max(0.5, min(Self.watchPollCap, remaining))
+        }
+
+        // In the pre-sleep window: a couple of frames at most, spaced apart.
+        guard windowChecks < Self.maxWindowChecks else {
+            setStatus(.noAttention)
+            return Self.pausedCheckInterval   // wait for the user to come back
+        }
+        let spacing = max(4, leadTime / 2)
+        if let last = lastWindowCheckAt, now - last < spacing {
+            return max(0.5, last + spacing - now)
+        }
+        lastWindowCheckAt = now
+        setStatus(.polling)
+        let result = await sampler.check(cameraID: resolvedCameraID)
+
+        if Task.isCancelled { return 0 }
+        if let reason = currentPauseReason() {
+            enterPaused(reason)
+            return Self.pausedCheckInterval
+        }
+        if result != .cancelled { checksToday += 1 }
+        handleBeforeSleep(result, idleBeforeReset: idle)
+        return 0.5
+    }
+
+    /// Idle time (seconds) at which the pre-sleep check happens.
+    private func checkpointIdle(for timeout: TimeInterval) -> TimeInterval {
+        timeout > leadTime * 2 ? timeout - leadTime : max(5, timeout * 0.5)
+    }
+
+    private func handleBeforeSleep(_ result: AttentionCheckResult, idleBeforeReset: TimeInterval) {
+        switch result {
+        case .attention(let yaw, let pitch):
+            lastCheckSummary = "Last check: facing screen (\(Self.describe(yaw: yaw, pitch: pitch)))"
+            if assertion.declareUserActivity() {
+                heldSecondsToday += idleBeforeReset
+                lastDeclaredAt = Self.uptime()
+                lastWindowCheckAt = nil
+                windowChecks = 0
+                isHoldingDisplayAwake = true
+                setStatus(.attentionConfirmed)
+            } else {
+                windowChecks += 1
+                setStatus(.cameraUnavailable("Couldn't reset the display sleep timer"))
+            }
+
+        case .lookingAway(let yaw, let pitch):
+            lastCheckSummary = "Last check: face turned away (\(Self.describe(yaw: yaw, pitch: pitch)))"
+            windowCheckFailed(.noAttention)
+
+        case .noFace:
+            lastCheckSummary = "Last check: no face detected"
+            windowCheckFailed(.noAttention)
+
+        case .unavailable(let reason):
+            lastCheckSummary = "Last check failed: \(reason)"
+            windowCheckFailed(.cameraUnavailable(reason))
+
+        case .notAuthorized:
+            cameraAuthorization = AVCaptureDevice.authorizationStatus(for: .video)
+            if let reason = currentPauseReason() { enterPaused(reason) }
+
+        case .cancelled:
+            break
+        }
+    }
+
+    private func windowCheckFailed(_ newStatus: MonitorStatus) {
+        windowChecks += 1
+        isHoldingDisplayAwake = false
+        setStatus(newStatus)
+    }
+
+    private func resetSleepWindow() {
+        lastDeclaredAt = nil
+        lastWindowCheckAt = nil
+        windowChecks = 0
+    }
+
+    private static func formatDuration(_ seconds: Int) -> String {
+        let minutes = seconds / 60
+        let rest = seconds % 60
+        if minutes == 0 { return "\(rest) s" }
+        return rest == 0 ? "\(minutes) min" : "\(minutes) min \(rest) s"
+    }
+
+    private func handle(_ result: AttentionCheckResult, at now: TimeInterval) {
+        switch result {
+        case .attention(let yaw, let pitch):
+            lastCheckSummary = "Last check: facing screen (\(Self.describe(yaw: yaw, pitch: pitch)))"
+            graceStartedAt = nil
+            if beginHold() {
+                setStatus(.attentionConfirmed)
+            } else {
+                setStatus(.cameraUnavailable("Couldn't create the display-sleep assertion"))
+            }
+
+        case .lookingAway(let yaw, let pitch):
+            lastCheckSummary = "Last check: face turned away (\(Self.describe(yaw: yaw, pitch: pitch)))"
+            noAttention(at: now, fallback: .noAttention)
+
+        case .noFace:
+            lastCheckSummary = "Last check: no face detected"
+            noAttention(at: now, fallback: .noAttention)
+
+        case .unavailable(let reason):
+            lastCheckSummary = "Last check failed: \(reason)"
+            // Fail safe: treat as no attention so the display can still sleep.
+            noAttention(at: now, fallback: .cameraUnavailable(reason))
+
+        case .notAuthorized:
+            cameraAuthorization = AVCaptureDevice.authorizationStatus(for: .video)
+            if let reason = currentPauseReason() { enterPaused(reason) }
+
+        case .cancelled:
+            break
+        }
+    }
+
+    /// No attention on this poll: start or continue the grace period, then release.
+    private func noAttention(at now: TimeInterval, fallback: MonitorStatus) {
+        guard assertion.isHeld else {
+            graceStartedAt = nil
+            setStatus(fallback)
+            return
+        }
+        let started = graceStartedAt ?? now
+        graceStartedAt = started
+        let remaining = gracePeriod - (now - started)
+        if remaining <= 0 {
+            releaseHold()
+            setStatus(fallback)
+        } else {
+            setStatus(.gracePeriod(remaining: Int(remaining.rounded(.up))))
+        }
+    }
+
+    private func refreshWaitingStatus(at now: TimeInterval) {
+        if let started = graceStartedAt {
+            setStatus(.gracePeriod(remaining: max(1, Int((gracePeriod - (now - started)).rounded(.up)))))
+            return
+        }
+        switch status {
+        case .starting, .userActive, .paused, .displayAsleep, .screenLocked, .polling:
+            setStatus(isHoldingDisplayAwake ? .attentionConfirmed : .idleMonitoring)
+        default:
+            break   // keep showing the last poll result
+        }
+    }
+
+    private func nextDelay(at now: TimeInterval) -> TimeInterval {
+        var delay = Self.inputCheckInterval
+        if let last = lastPollAt { delay = min(delay, last + pollInterval - now) }
+        if let started = graceStartedAt { delay = min(delay, started + gracePeriod - now) }
+        return max(0.2, delay)
+    }
+
+    // MARK: Pause / reset helpers
+
+    private func currentPauseReason() -> PauseReason? {
+        if !hasCompletedOnboarding { return .setup }
+        if !isEnabled { return .manual }
+        if let until = pausedUntil, Date() < until { return .timed(until: until) }
+        if pauseOnBattery && power.isOnBattery { return .onBattery }
+        if pauseOnLowPower {
+            if power.isLowPowerMode { return .lowPowerMode }
+            if power.isOnBattery, let percent = power.batteryPercent, percent < Self.lowBatteryThreshold {
+                return .lowBattery(percent: percent)
+            }
+        }
+        switch cameraAuthorization {
+        case .denied: return .cameraDenied
+        case .restricted: return .cameraRestricted
+        default: return nil
+        }
+    }
+
+    private func enterPaused(_ reason: PauseReason) {
+        sampler.cancelInFlight()
+        releaseHold()
+        lastPollAt = nil
+        lastCheckSummary = nil
+        setStatus(.paused(reason))
+    }
+
+    /// The user is active (or the screen is off): camera stays off, no assertion.
+    private func resetActivity(to newStatus: MonitorStatus) {
+        releaseHold()
+        lastPollAt = nil
+        setStatus(newStatus)
+    }
+
+    private func beginHold() -> Bool {
+        guard assertion.acquire() else { return false }
+        if holdStartedAt == nil { holdStartedAt = Self.uptime() }
+        isHoldingDisplayAwake = true
+        return true
+    }
+
+    private func releaseHold() {
+        assertion.release()
+        if let started = holdStartedAt {
+            heldSecondsToday += Self.uptime() - started
+            holdStartedAt = nil
+        }
+        isHoldingDisplayAwake = false
+        graceStartedAt = nil
+    }
+
+    private func rollStatsIfNewDay() {
+        let today = Calendar.current.startOfDay(for: Date())
+        guard today != statsDay else { return }
+        statsDay = today
+        checksToday = 0
+        heldSecondsToday = 0
+        if holdStartedAt != nil { holdStartedAt = Self.uptime() }
+    }
+
+    // MARK: Utilities
+
+    private func persist(_ value: Any, _ key: String) {
+        UserDefaults.standard.set(value, forKey: key)
+    }
+
+    private static func uptime() -> TimeInterval {
+        ProcessInfo.processInfo.systemUptime
+    }
+
+    private static func clamp(_ value: Double, to range: ClosedRange<Double>) -> Double {
+        min(max(value, range.lowerBound), range.upperBound)
+    }
+
+    private static func describe(yaw: Double?, pitch: Double?) -> String {
+        func degrees(_ radians: Double?) -> String {
+            guard let radians else { return "n/a" }
+            return "\(Int((radians * 180 / .pi).rounded()))°"
+        }
+        return "yaw \(degrees(yaw)), pitch \(degrees(pitch))"
+    }
+}

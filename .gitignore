@@ -1,0 +1,19 @@
+# macOS
+.DS_Store
+
+# Xcode & Swift
+/.build
+/build
+/Packages
+xcuserdata/
+DerivedData/
+.swiftpm/xcode/package.xcworkspace/xcuserdata/
+.swiftpm/configuration/
+
+# Release artifacts
+*.dmg
+*.zip
+
+# Agent / Tooling state
+.agents/
+.gemini/
