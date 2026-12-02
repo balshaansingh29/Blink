@@ -102,17 +102,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private func rebuildMenu(_ menu: NSMenu) {
         menu.removeAllItems()
 
-        // 1. Live status section
-        menu.addItem(infoItem(controller.statusText))
-        if let detail = controller.detailText {
-            menu.addItem(infoItem(detail))
-        }
-        if controller.hasCompletedOnboarding {
-            menu.addItem(infoItem(controller.todaySummary))
-        }
-        menu.addItem(.separator())
-
-        // 2. Onboarding prompt if unfinished
+        // 1. Onboarding prompt if unfinished
         if !controller.hasCompletedOnboarding {
             menu.addItem(actionItem(
                 title: "Finish Setting Up Blink…",
@@ -122,25 +112,22 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             menu.addItem(.separator())
         }
 
-        // 3. Keep Awake (Caffeine / Amphetamine)
-        if controller.isManualKeepAwakeActive {
-            menu.addItem(actionItem(
-                title: "Stop Keeping Awake",
-                symbol: "cup.and.saucer.fill",
-                action: #selector(handleStopKeepAwake),
-                keyEquivalent: "k"
-            ))
-        }
-
+        // 2. Keep Awake right at the top for one-motion access
         let keepAwakeMenu = NSMenu()
         keepAwakeMenu.autoenablesItems = false
-        keepAwakeMenu.addItem(actionItem(
+
+        let indefiniteItem = actionItem(
             title: "Indefinitely",
             symbol: "infinity",
             action: #selector(handleKeepAwakeIndefinite),
             enabled: controller.hasCompletedOnboarding
-        ))
+        )
+        if case .indefinite = controller.manualKeepAwake {
+            indefiniteItem.state = .on
+        }
+        keepAwakeMenu.addItem(indefiniteItem)
         keepAwakeMenu.addItem(.separator())
+
         for (title, seconds) in [
             ("15 Minutes", 15 * 60),
             ("30 Minutes", 30 * 60),
@@ -155,26 +142,58 @@ final class StatusBarController: NSObject, NSMenuDelegate {
                 enabled: controller.hasCompletedOnboarding
             ))
         }
+
+        keepAwakeMenu.addItem(.separator())
+
+        let lockItem = actionItem(
+            title: "Disable Screen Lock",
+            symbol: "lock.open",
+            action: #selector(handleToggleKeepAwakePreventScreenLock)
+        )
+        lockItem.state = controller.keepAwakePreventScreenLock ? .on : .off
+        keepAwakeMenu.addItem(lockItem)
+
+        let systemSleepItem = actionItem(
+            title: "Prevent System Sleep",
+            symbol: "cpu",
+            action: #selector(handleToggleKeepAwakePreventSystemSleep)
+        )
+        systemSleepItem.state = controller.keepAwakePreventSystemSleep ? .on : .off
+        keepAwakeMenu.addItem(systemSleepItem)
+
         keepAwakeMenu.addItem(.separator())
         keepAwakeMenu.addItem(actionItem(
-            title: "Custom Duration & Triggers…",
+            title: "Triggers & Custom Duration…",
             symbol: "slider.horizontal.3",
             action: #selector(handleOpenKeepAwakeSettings)
         ))
 
         menu.addItem(submenuItem(
-            title: "Keep Awake For",
-            symbol: "cup.and.saucer",
+            title: keepAwakeMenuTitle(),
+            symbol: controller.isKeepAwakeActive ? "cup.and.saucer.fill" : "cup.and.saucer",
             submenu: keepAwakeMenu,
             enabled: controller.hasCompletedOnboarding
         ))
 
+        if controller.isManualKeepAwakeActive {
+            menu.addItem(actionItem(
+                title: "Stop Keeping Awake",
+                symbol: "stop.circle",
+                action: #selector(handleStopKeepAwake),
+                keyEquivalent: "k"
+            ))
+        } else if case .keepAwake(.trigger(let reason)) = controller.status {
+            menu.addItem(infoItem("Auto-Active: \(reason)"))
+        }
+
         menu.addItem(.separator())
 
-        // 4. Attention Aware controls
+        // 3. Attention Aware controls + compact live status
+        menu.addItem(NSMenuItem.sectionHeader(title: "Attention Aware"))
+
         let attentionItem = actionItem(
-            title: "Attention Aware",
-            symbol: "eye",
+            title: "Enable Attention Aware",
+            symbol: controller.isEnabled ? "eye" : "eye.slash",
             action: #selector(handleToggleAttentionAware),
             keyEquivalent: "e",
             enabled: controller.hasCompletedOnboarding
@@ -210,37 +229,56 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             ))
         }
 
-        // Check Mode
+        if controller.needsCameraSettings {
+            menu.addItem(actionItem(
+                title: "Grant Camera Access…",
+                symbol: "video.slash",
+                action: #selector(handleOpenCameraPrivacy)
+            ))
+        }
+
+        menu.addItem(infoItem(statusSummaryLine(), symbol: statusSummarySymbol()))
+        if let detail = controller.detailText {
+            menu.addItem(infoItem(detail))
+        }
+
+        menu.addItem(.separator())
+
+        // 4. Quick Options
+        menu.addItem(NSMenuItem.sectionHeader(title: "Options"))
+
         let modeMenu = NSMenu()
         modeMenu.autoenablesItems = false
         for mode in DetectionMode.allCases {
             let item = actionItem(
                 title: mode.title,
+                symbol: mode.symbol,
                 action: #selector(handleSelectMode(_:)),
                 representedObject: mode.rawValue
             )
             item.state = controller.detectionMode == mode ? .on : .off
             modeMenu.addItem(item)
         }
-        menu.addItem(submenuItem(title: "Check Mode", symbol: "moon.zzz", submenu: modeMenu))
-
-        // Detection Style (Continuous mode)
         if controller.detectionMode == .continuous {
-            let styleMenu = NSMenu()
-            styleMenu.autoenablesItems = false
+            modeMenu.addItem(.separator())
+            modeMenu.addItem(NSMenuItem.sectionHeader(title: "Detection Style"))
             for preset in DetectionPreset.allCases {
                 let item = actionItem(
                     title: preset.title,
+                    symbol: preset.symbol,
                     action: #selector(handleSelectPreset(_:)),
                     representedObject: preset.rawValue
                 )
                 item.state = controller.activePreset == preset ? .on : .off
-                styleMenu.addItem(item)
+                modeMenu.addItem(item)
             }
-            menu.addItem(submenuItem(title: "Detection Style", symbol: "slider.horizontal.3", submenu: styleMenu))
         }
+        menu.addItem(submenuItem(
+            title: "Mode: \(controller.detectionMode.title)",
+            symbol: controller.detectionMode.symbol,
+            submenu: modeMenu
+        ))
 
-        // Camera picker
         let cameraMenu = NSMenu()
         cameraMenu.autoenablesItems = false
         let autoTitle = controller.cameraCatalog.preferredName.map { "Automatic (\($0))" } ?? "Automatic"
@@ -262,7 +300,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             item.state = controller.selectedCameraID == option.id ? .on : .off
             cameraMenu.addItem(item)
         }
-        menu.addItem(submenuItem(title: "Camera", symbol: "camera", submenu: cameraMenu))
+        menu.addItem(submenuItem(title: cameraMenuTitle(), symbol: "camera", submenu: cameraMenu))
 
         let batteryItem = actionItem(
             title: "Disable on Battery",
@@ -272,17 +310,9 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         batteryItem.state = controller.pauseOnBattery ? .on : .off
         menu.addItem(batteryItem)
 
-        if controller.needsCameraSettings {
-            menu.addItem(actionItem(
-                title: "Grant Camera Access…",
-                symbol: "video.slash",
-                action: #selector(handleOpenCameraPrivacy)
-            ))
-        }
-
         menu.addItem(.separator())
 
-        // 5. Updates, Settings, Welcome, Quit
+        // 5. Updates, Settings, Quit
         if let release = updater.availableRelease {
             menu.addItem(actionItem(
                 title: "Update Available (v\(release.version))…",
@@ -302,11 +332,6 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             symbol: "arrow.triangle.2.circlepath",
             action: #selector(handleCheckForUpdates)
         ))
-        menu.addItem(actionItem(
-            title: "Welcome Guide",
-            symbol: "hand.wave",
-            action: #selector(handleShowWelcome)
-        ))
 
         menu.addItem(.separator())
 
@@ -318,11 +343,60 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         ))
     }
 
+    // MARK: - Formatting helpers
+
+    private func keepAwakeMenuTitle() -> String {
+        switch controller.status {
+        case .keepAwake(.indefinite):
+            return "Keep Awake For (Indefinite)"
+        case .keepAwake(.timed(let remaining)):
+            return "Keep Awake For (\(AttentionController.formatCountdown(remaining)) left)"
+        default:
+            return "Keep Awake For"
+        }
+    }
+
+    private func statusSummaryLine() -> String {
+        if controller.hasCompletedOnboarding {
+            let minutes = Int(controller.heldDurationToday / 60)
+            if minutes >= 1 {
+                return "\(controller.statusTitle) · \(minutes)m today"
+            }
+        }
+        return controller.statusTitle
+    }
+
+    private func statusSummarySymbol() -> String {
+        switch controller.statusKind {
+        case .holding: return "checkmark.circle.fill"
+        case .monitoring: return "eye"
+        case .paused: return "pause.circle"
+        case .warning: return "exclamationmark.triangle"
+        }
+    }
+
+    private func cameraMenuTitle() -> String {
+        let name: String
+        if controller.selectedCameraID == AttentionController.automaticCamera {
+            name = "Automatic"
+        } else if let option = controller.cameraCatalog.options.first(where: { $0.id == controller.selectedCameraID }) {
+            name = option.name
+        } else {
+            name = "Camera"
+        }
+        let clipped = name.count > 22 ? String(name.prefix(21)) + "…" : name
+        return "Camera: \(clipped)"
+    }
+
     // MARK: - Item builders
 
-    private func infoItem(_ title: String) -> NSMenuItem {
+    private func infoItem(_ title: String, symbol: String? = nil) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         item.isEnabled = false
+        if let symbol, let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) {
+            image.isTemplate = true
+            item.image = image
+        }
         return item
     }
 
@@ -374,6 +448,14 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     @objc private func handleKeepAwakeDuration(_ sender: NSMenuItem) {
         guard let seconds = (sender.representedObject as? NSNumber)?.doubleValue else { return }
         controller.startKeepAwake(for: seconds)
+    }
+
+    @objc private func handleToggleKeepAwakePreventScreenLock() {
+        controller.keepAwakePreventScreenLock.toggle()
+    }
+
+    @objc private func handleToggleKeepAwakePreventSystemSleep() {
+        controller.keepAwakePreventSystemSleep.toggle()
     }
 
     @objc private func handleOpenKeepAwakeSettings() {

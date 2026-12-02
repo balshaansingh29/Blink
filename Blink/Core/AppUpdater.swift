@@ -502,6 +502,7 @@ final class AppUpdater {
         let needsElevation = !isWritableWithoutElevation(targetApp)
         let pid = ProcessInfo.processInfo.processIdentifier
         let uid = getuid()
+        let jobLabel = "app.blink.Blink.updater.\(UUID().uuidString.prefix(8))"
         let scriptURL = workDir.appendingPathComponent("install_update.sh")
 
         let script = """
@@ -512,6 +513,7 @@ final class AppUpdater {
         DST="$3"
         WORK="$4"
         TARGET_UID="$5"
+        JOB_LABEL="$6"
         BACKUP="${DST}.backup-$$"
 
         i=0
@@ -519,40 +521,50 @@ final class AppUpdater {
             sleep 0.25
             i=$((i + 1))
         done
+        sleep 0.4
 
         mkdir -p "$(dirname "$DST")"
 
         if [ -e "$DST" ]; then
-            /bin/mv -f "$DST" "$BACKUP" || exit 1
+            /bin/mv -f "$DST" "$BACKUP" || {
+                /bin/rm -rf "$WORK"
+                [ -n "$JOB_LABEL" ] && [ -n "$TARGET_UID" ] && /bin/launchctl bootout "gui/$TARGET_UID/$JOB_LABEL" >/dev/null 2>&1 || true
+                exit 1
+            }
         fi
 
         if /bin/mv -f "$STAGED" "$DST"; then
             /bin/rm -rf "$BACKUP"
             /usr/bin/xattr -dr com.apple.quarantine "$DST" 2>/dev/null || true
+            /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$DST" >/dev/null 2>&1 || true
             if [ "$(id -u)" -eq 0 ] && [ -n "$TARGET_UID" ]; then
                 TARGET_USER="$(id -un "$TARGET_UID" 2>/dev/null || true)"
                 if [ -n "$TARGET_USER" ]; then
                     /usr/sbin/chown -R "$TARGET_USER":staff "$DST" 2>/dev/null || true
-                    /usr/bin/su -l "$TARGET_USER" -c "/usr/bin/open -n '$DST'" >/dev/null 2>&1 || /usr/bin/open -n "$DST"
+                    /bin/launchctl asuser "$TARGET_UID" /usr/bin/open -n "$DST" >/dev/null 2>&1 \
+                        || /usr/bin/su -l "$TARGET_USER" -c "/usr/bin/open -n '$DST'" >/dev/null 2>&1 \
+                        || /usr/bin/open -n "$DST"
                 else
-                    /usr/bin/open -n "$DST"
+                    /usr/bin/open -n "$DST" || /usr/bin/open "$DST"
                 fi
             else
-                /usr/bin/open -n "$DST"
+                /usr/bin/open -n "$DST" || /usr/bin/open "$DST"
             fi
         else
             [ -e "$BACKUP" ] && [ ! -e "$DST" ] && /bin/mv -f "$BACKUP" "$DST"
             /bin/rm -rf "$WORK"
+            [ -n "$JOB_LABEL" ] && [ -n "$TARGET_UID" ] && /bin/launchctl bootout "gui/$TARGET_UID/$JOB_LABEL" >/dev/null 2>&1 || true
             exit 1
         fi
 
         /bin/rm -rf "$WORK"
+        [ -n "$JOB_LABEL" ] && [ -n "$TARGET_UID" ] && /bin/launchctl bootout "gui/$TARGET_UID/$JOB_LABEL" >/dev/null 2>&1 || true
         """
         try script.write(to: scriptURL, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
 
         if needsElevation {
-            let escaped = [scriptURL.path, "\(pid)", stagedApp.path, targetApp.path, workDir.path, "\(uid)"]
+            let escaped = [scriptURL.path, "\(pid)", stagedApp.path, targetApp.path, workDir.path, "\(uid)", ""]
                 .map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }
                 .joined(separator: " ")
             let appleScriptSource = "do shell script \"nohup /bin/sh \(escaped) </dev/null >/dev/null 2>&1 &\" with administrator privileges"
@@ -566,24 +578,62 @@ final class AppUpdater {
                 throw UpdateError.installFailed(message)
             }
         } else {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/bin/sh")
-            process.arguments = [
-                "-c",
-                "nohup /bin/sh \"$1\" \"$2\" \"$3\" \"$4\" \"$5\" </dev/null >/dev/null 2>&1 &",
-                "sh",
-                scriptURL.path,
-                "\(pid)",
-                stagedApp.path,
-                targetApp.path,
-                workDir.path,
-                "\(uid)",
+            // Run as an independent launchd job in the user's GUI domain so launchd does not
+            // reap the updater script when Blink terminates and its app service exits.
+            let plistURL = workDir.appendingPathComponent("relaunch.plist")
+            let logURL = workDir.appendingPathComponent("updater.log")
+            let plist: [String: Any] = [
+                "Label": jobLabel,
+                "LimitLoadToSessionType": "Aqua",
+                "RunAtLoad": true,
+                "ProgramArguments": [
+                    "/bin/sh",
+                    scriptURL.path,
+                    "\(pid)",
+                    stagedApp.path,
+                    targetApp.path,
+                    workDir.path,
+                    "\(uid)",
+                    jobLabel,
+                ],
+                "StandardOutPath": logURL.path,
+                "StandardErrorPath": logURL.path,
             ]
-            process.standardInput = FileHandle.nullDevice
-            process.standardOutput = FileHandle.nullDevice
-            process.standardError = FileHandle.nullDevice
-            try process.run()
-            process.waitUntilExit()
+            let plistData = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            try plistData.write(to: plistURL, options: .atomic)
+
+            let bootstrap = Process()
+            bootstrap.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+            bootstrap.arguments = ["bootstrap", "gui/\(uid)", plistURL.path]
+            bootstrap.standardInput = FileHandle.nullDevice
+            bootstrap.standardOutput = FileHandle.nullDevice
+            bootstrap.standardError = FileHandle.nullDevice
+            try bootstrap.run()
+            bootstrap.waitUntilExit()
+
+            if bootstrap.terminationStatus != 0 {
+                // Fallback: detach into a new POSIX session so parent exit doesn't signal the child.
+                let fallback = Process()
+                fallback.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+                fallback.arguments = [
+                    "-MPOSIX=setsid",
+                    "-e",
+                    "my $pid = fork(); exit 0 if $pid; setsid(); exec @ARGV;",
+                    "/bin/sh",
+                    scriptURL.path,
+                    "\(pid)",
+                    stagedApp.path,
+                    targetApp.path,
+                    workDir.path,
+                    "\(uid)",
+                    "",
+                ]
+                fallback.standardInput = FileHandle.nullDevice
+                fallback.standardOutput = FileHandle.nullDevice
+                fallback.standardError = FileHandle.nullDevice
+                try fallback.run()
+                fallback.waitUntilExit()
+            }
         }
     }
 
