@@ -249,7 +249,7 @@ struct SecondsSlider: View {
     }
 }
 
-// MARK: - Mode card
+// MARK: - Mode & Target cards
 
 struct ModeCard: View {
     let mode: DetectionMode
@@ -289,6 +289,46 @@ struct ModeCard: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
+            .background(shape.fill(isSelected ? Theme.teal.opacity(0.12) : Color.primary.opacity(0.04)))
+            .overlay(shape.strokeBorder(isSelected ? Theme.teal : Color.primary.opacity(0.1), lineWidth: isSelected ? 2 : 1))
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .animation(.snappy, value: isSelected)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+struct TargetCard: View {
+    let target: DetectionTarget
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Image(systemName: target.symbol)
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(isSelected ? Theme.teal : Color.secondary)
+                    Spacer()
+                    if isSelected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(Theme.teal)
+                            .transition(.scale.combined(with: .opacity))
+                    }
+                }
+                Text(target.title)
+                    .font(.headline)
+                Text(target.subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, minHeight: 102, alignment: .topLeading)
             .background(shape.fill(isSelected ? Theme.teal.opacity(0.12) : Color.primary.opacity(0.04)))
             .overlay(shape.strokeBorder(isSelected ? Theme.teal : Color.primary.opacity(0.1), lineWidth: isSelected ? 2 : 1))
             .contentShape(shape)

@@ -1,10 +1,10 @@
 cask "blink" do
-  version "1.2"
-  sha256 "256a1d7bf3130d2636a6a1cd876f993ee008c863f55b814718b3f129ecaf44fb"
+  version "1.2.1"
+  sha256 "6592100551312e790aa83d92791930e37f41a0eb81afb43717535e53dcf6aa0c"
 
   url "https://github.com/balshaansingh29/Blink/releases/download/v#{version}/Blink-v#{version}.dmg"
   name "Blink"
-  desc "Menu bar utility that keeps your display awake only while you're looking at it"
+  desc "Menu bar utility that keeps your display awake while you're looking or nearby"
   homepage "https://github.com/balshaansingh29/Blink"
 
   livecheck do

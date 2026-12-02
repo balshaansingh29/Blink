@@ -164,6 +164,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             _ = controller.status
             _ = controller.manualKeepAwake
             _ = controller.isTriggerSnoozed
+            _ = controller.detectionTarget
             syncOpenKeepAwakeItems()
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
@@ -445,6 +446,24 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             submenu: modeMenu
         ))
 
+        let targetMenu = NSMenu()
+        targetMenu.autoenablesItems = false
+        for target in DetectionTarget.allCases {
+            let item = actionItem(
+                title: target.title,
+                symbol: target.symbol,
+                action: #selector(handleSelectDetectionTarget(_:)),
+                representedObject: target.rawValue
+            )
+            item.state = controller.detectionTarget == target ? .on : .off
+            targetMenu.addItem(item)
+        }
+        menu.addItem(submenuItem(
+            title: "Detect: \(controller.detectionTarget.shortTitle)",
+            symbol: controller.detectionTarget.symbol,
+            submenu: targetMenu
+        ))
+
         let cameraMenu = NSMenu()
         cameraMenu.autoenablesItems = false
         let autoTitle = controller.cameraCatalog.preferredName.map { "Automatic (\($0))" } ?? "Automatic"
@@ -637,6 +656,12 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         guard let raw = sender.representedObject as? String,
               let mode = DetectionMode(rawValue: raw) else { return }
         controller.detectionMode = mode
+    }
+
+    @objc private func handleSelectDetectionTarget(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let target = DetectionTarget(rawValue: raw) else { return }
+        controller.detectionTarget = target
     }
 
     @objc private func handleSelectPreset(_ sender: NSMenuItem) {

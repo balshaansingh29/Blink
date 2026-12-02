@@ -4,7 +4,7 @@
 
 # 👀 Blink
 
-### *Keep your Mac's display awake **only while you're looking at it** — or hold it awake on demand like Caffeine.* ✨
+### *Keep your Mac's display awake **only while you're looking at it** (or nearby) — or hold it awake on demand like Caffeine.* ✨
 
 🪶 Native macOS menu bar app • 🧠 On-device Apple Vision • ☕ Built-in Keep Awake • 🔒 100% private
 
@@ -17,7 +17,7 @@
   <img src="https://img.shields.io/badge/Updates-In--App%20Auto--Install-34C759?style=for-the-badge" alt="In-App Auto-Updater" />
 </p>
 
-**[⬇️ Download v1.2](https://github.com/balshaansingh29/Blink/releases/latest)** • **[⚡ Terminal Install](#-terminal-install)** • **[✨ Features](#-features)** • **[💡 Modes & Camera Light](#-modes-and-the-camera-light)** • **[🔧 How It Works](#-how-it-works)** • **[🔨 Build from Source](#-build-from-source)**
+**[⬇️ Download v1.2.1](https://github.com/balshaansingh29/Blink/releases/latest)** • **[⚡ Terminal Install](#-terminal-install)** • **[✨ Features](#-features)** • **[💡 Modes & Camera Light](#-modes-and-the-camera-light)** • **[🔧 How It Works](#-how-it-works)** • **[🔨 Build from Source](#-build-from-source)**
 
 </div>
 
@@ -30,9 +30,10 @@ Ever been deep into reading an article, recipe, or sheet music on your Mac — o
 **Blink** solves this gracefully — and also includes a full **Keep Awake** mode when you intentionally want to override display sleep and screen lock:
 
 - ⌨️ **Hands busy? Camera stays off.** While you're typing or moving the mouse, Blink never touches the camera.
-- 🌙 **One quick glance before sleep (default).** In **Before sleep** mode, Blink waits quietly until right before your Mac would dim and sleep, takes a single tiny frame, and turns the camera straight back off — so the green camera light flashes only about once per sleep timeout!
+- 🌙 **One quick glance before sleep (default).** In **Before sleep** mode, Blink waits quietly until right before your Mac would dim and sleep, takes a single tiny burst, and turns the camera straight back off — so the green camera light flashes only about once per sleep timeout!
+- 🧍 **Looking or Person Present.** Require facing the screen (**Looking at Screen**), or switch to **Person Present** so any visible face or upper body keeps your display awake — no need to look directly at the screen.
 - ☕ **Built-in Keep Awake (Caffeine / Amphetamine mode).** Need your screen unlocked during a long build, download, or presentation? Start timed or indefinite sessions (`15 min`, `30 min`, `1 h`, `2 h`, `5 h`, or custom) with smart triggers for AC power, external displays, or specific running apps.
-- 🔐 **Private to the core.** Everything runs locally on your Mac with Apple's Vision framework (`VNDetectFaceRectanglesRequest`). No photos or video are ever saved, recorded, or sent anywhere.
+- 🔐 **Private to the core.** Everything runs locally on your Mac with Apple's Vision framework (`VNDetectFaceRectanglesRequest` & `VNDetectHumanRectanglesRequest`). No photos or video are ever saved, recorded, or sent anywhere.
 
 ---
 
@@ -68,7 +69,7 @@ git clone https://github.com/balshaansingh29/Blink.git && cd Blink && xcodebuild
 
 ## 📦 Manual Download
 
-1. Grab [**Blink-v1.2.dmg**](https://github.com/balshaansingh29/Blink/releases/download/v1.2/Blink-v1.2.dmg) (or [**Blink-v1.2.zip**](https://github.com/balshaansingh29/Blink/releases/download/v1.2/Blink-v1.2.zip)) from [GitHub Releases](https://github.com/balshaansingh29/Blink/releases/latest).
+1. Grab [**Blink-v1.2.1.dmg**](https://github.com/balshaansingh29/Blink/releases/download/v1.2.1/Blink-v1.2.1.dmg) (or [**Blink-v1.2.1.zip**](https://github.com/balshaansingh29/Blink/releases/download/v1.2.1/Blink-v1.2.1.zip)) from [GitHub Releases](https://github.com/balshaansingh29/Blink/releases/latest).
 2. Open the `.dmg` and drag **Blink.app** into your **Applications** folder.
 3. Launch **Blink** and sail through the friendly six-step Welcome Guide. 🎉
 
@@ -88,15 +89,16 @@ Blink checks GitHub Releases automatically on launch (and periodically in the ba
 
 | Feature | What It Does |
 |---|---|
+| 🧍 **Looking vs. Person Present** | Switch between **Looking at Screen** (face turned toward the display) and **Person Present** (any face angle or upper body via `VNDetectHumanRectanglesRequest`) in **Settings › Detection**, **Onboarding**, or the menu bar's **Detect** submenu. |
 | 🐾 **Notch Buddy Mascots** | Optional seamless `#000000` hardware-notch companion (**Blinky**, **Mochi**, **Pip**, **Boba**, or **Astro**) that peeks **only during inactivity** — on checks, Keep Awake (`caffeinated`), and idle moments, with live preview in Onboarding & Settings. |
 | 👁️ **Interactive Menu Bar** | Built directly on AppKit `NSStatusItem` (`LSUIElement`, stable `autosaveName`, full Accessibility support) for **Hidden Bar**, **Ice**, and **Bartender**. Features stay-open **Keep Awake** duration pills & `+15m` extend, optional live countdown beside the icon, right-click quick toggle, icon style presets (`Dynamic`, `Always Eye`, `Always Cup`), and daily stats. |
 | ☕ **Keep Awake & Smart Triggers** | Hold your display awake and prevent screen lock indefinitely or for a chosen duration (`15 m – 5 h` or custom), optionally prevent system idle sleep, auto-end on low battery, one-click **Snooze 1h / Resume**, and auto-activate on AC power, external displays, or running apps. |
-| 🎯 **Smart Pose & Call Guard** | 3-frame smart burst capture (`640×480`), configurable **Strict / Standard / Wide** viewing angles with an in-app **Test Pose** calibrator, active video-call guard (never interrupts FaceTime/Zoom), and low-light awareness. |
+| 🎯 **Smart Pose & Call Guard** | 3-frame smart burst capture (`640×480`), configurable **Strict / Standard / Wide** viewing angles with an in-app **Test Pose / Test Detection** calibrator, active video-call guard (never interrupts FaceTime/Zoom), and low-light awareness. |
 | 🧭 **6-Step Welcome Guide** | Walks you through setup (*Welcome → How it works → Camera access → When should Blink look? → Meet your notch buddy → Ready*). Blink never requests the camera until you complete it. |
 | 📷 **Smart Camera Picker** | **Automatic** follows `AVCaptureDevice.systemPreferredCamera` (seamlessly switching to an external display webcam when your lid is closed or a Continuity Camera iPhone), or lock to any camera. |
 | 🔋 **Battery Safeguards** | Automatically pauses in Low Power Mode, below 20% battery, when the screen is locked, or optionally whenever unplugged — and resumes automatically on AC power. |
 | ⚙️ **Tabbed Settings** | Clean native tabs for **General** (live status card, quick pause, Open at login), **Keep Awake**, **Detection**, **Battery**, **Privacy**, and **About** (auto-updater). |
-| ⏱️ **Quick Controls** | Menu shortcuts for **Keep Awake For** / **Stop Keeping Awake** (`⌘K`), **Enable Attention Aware** (`⌘E`), **Pause For** (`15 min / 1 h / 3 h`), **Mode**, **Camera**, **Settings** (`⌘,`), and **Check for Updates…**. |
+| ⏱️ **Quick Controls** | Menu shortcuts for **Keep Awake For** / **Stop Keeping Awake**, **Enable Attention Aware** (`⌘E`), **Pause For** (`15 min / 1 h / 3 h`), **Mode**, **Detect**, **Camera**, **Settings** (`⌘,`), and **Check for Updates…**. |
 
 ---
 
@@ -106,8 +108,8 @@ Every camera check briefly lights up your Mac's camera indicator LED, so Blink l
 
 | | 🌙 Before sleep *(Default)* | ⚡ Continuous |
 |---|---|---|
-| **When it checks** | Stays off until ~30 s (adjustable, 15–90 s) before macOS would dim and sleep the display, then takes one frame (plus a second check if no face is seen). | Takes one frame every few seconds (default 4 s) once you've been idle for 20 s. |
-| **How it keeps the screen on** | Calls `IOPMAssertionDeclareUserActivity` to reset the system idle timer and undim the display — holding nothing between checks. | Holds `PreventUserIdleDisplaySleep` while you're looking, releasing after the look-away grace period (default 8 s). |
+| **When it checks** | Stays off until ~30 s (adjustable, 15–90 s) before macOS would dim and sleep the display, then takes one short burst (plus a second check if nobody is detected). | Takes one short burst every few seconds (default 4 s) once you've been idle for 20 s. |
+| **How it keeps the screen on** | Calls `IOPMAssertionDeclareUserActivity` to reset the system idle timer and undim the display — holding nothing between checks. | Holds `PreventUserIdleDisplaySleep` while confirmed, releasing after the grace period (default 8 s). |
 | **Camera light** | Flashes roughly once per display sleep timeout. | Flashes on each polling interval while idle. |
 | **Best for** | Everyday reading with minimal camera-light flashes. | Fast reaction with **Relaxed**, **Balanced**, or **Responsive** presets. |
 
@@ -134,7 +136,7 @@ Head to **Settings › Detection › Camera** (or the **Camera** submenu in the 
 |---|---|---|
 | **A. Input idle** | `CoreGraphics` | Reads `CGEventSource.secondsSinceLastEventType(.combinedSessionState, …)` across keyboard, mouse, drag, and scroll events. Below threshold, camera stays off with zero assertions. |
 | **B. Camera check** | `AVFoundation` | Spins up a lightweight `AVCaptureSession` (`.vga640x480` preset), warms up exposure (~350 ms), checks up to 3 frames (stopping immediately on the first hit), and tears down right away. |
-| **C. Attention** | `Vision` | Runs `VNDetectFaceRectanglesRequest` (rev 3) on a private serial utility queue. Confirms attention across a natural screen-viewing cone (`±37°` yaw / `±45°` pitch by default, configurable in Settings as Strict, Standard, or Wide), with low-light and active video-call awareness. |
+| **C. Vision** | `Vision` | Runs `VNDetectFaceRectanglesRequest` (rev 3) — plus `VNDetectHumanRectanglesRequest` (rev 2, upper body) in **Person Present** mode — on a private serial utility queue, with low-light and active video-call awareness. |
 | **D. Display wake** | `IOKit` | Uses `IOPMAssertionDeclareUserActivity` (*Before sleep*) or `PreventUserIdleDisplaySleep` (*Continuous*), plus optional `PreventUserIdleSystemSleep` during **Keep Awake**, failing safe on errors so your Mac can always sleep. |
 | **E. Safeguards** | `IOKit.ps`, `ProcessInfo` | Pauses immediately on Low Power Mode, battery `< 20%`, optional battery-only pause, screen lock, or display sleep — and resumes automatically when conditions clear. |
 
@@ -186,7 +188,7 @@ Blink/
 │   │   ├── AttentionController.swift  # Adaptive attention & Keep Awake state machine
 │   │   ├── KeepAwakeMonitor.swift     # External display & running-app trigger monitor
 │   │   ├── AppUpdater.swift           # GitHub Releases auto-updater + SHA-256 verification
-│   │   ├── CameraSampler.swift        # One-shot AVFoundation capture + Vision face pose
+│   │   ├── CameraSampler.swift        # Burst AVFoundation capture + Vision face/person analysis
 │   │   ├── CameraCatalog.swift        # Built-in / external / Continuity Camera discovery
 │   │   ├── DisplaySleepSettings.swift # System display-sleep timeout reader (pmset -g)
 │   │   ├── DisplaySleepAssertion.swift# IOKit display/system sleep & user-activity wrapper

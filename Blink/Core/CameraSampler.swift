@@ -3,13 +3,13 @@
 //  Blink
 //
 //  Steps B and C: a duty-cycled, short burst camera check followed by on-device
-//  Vision face and head-pose analysis.
+//  Vision face, head-pose, and person-presence analysis.
 //
 //  Each check builds a fresh AVCaptureSession, lets auto-exposure settle
 //  (~350 ms), evaluates up to 3 frames (stopping on the very first frame that
-//  confirms attention so a normal glance takes no extra time while surviving
-//  blinks and slight motion), then stops the session immediately so the camera
-//  hardware (and its green LED) stays completely off between checks.
+//  confirms attention/presence so a normal glance takes no extra time while
+//  surviving blinks and slight motion), then stops the session immediately so
+//  the camera hardware (and its green LED) stays completely off between checks.
 //
 //  Threading: everything AVFoundation and Vision related runs on one dedicated
 //  serial utility queue (`workQueue`). Sample buffers come in on a separate
@@ -22,14 +22,56 @@ import CoreMedia
 import Foundation
 import Vision
 
+/// What Blink checks for during a camera sample.
+enum DetectionTarget: String, CaseIterable, Identifiable, Sendable {
+    /// Require a face turned toward the screen within the configured head-angle tolerance.
+    case attention
+    /// Require any person (face at any angle or upper body) visible to the camera.
+    case person
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .attention: return "Looking at Screen"
+        case .person: return "Person Present"
+        }
+    }
+
+    var shortTitle: String {
+        switch self {
+        case .attention: return "Looking"
+        case .person: return "Person"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .attention:
+            return "Keeps the screen awake while your face is turned toward the display."
+        case .person:
+            return "Keeps the screen awake whenever a person is visible \u{2014} no need to look at the screen."
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .attention: return "eye"
+        case .person: return "person.fill"
+        }
+    }
+}
+
 enum AttentionCheckResult: Sendable, Equatable {
     /// A face is looking at the screen (yaw/pitch in radians).
     case attention(yaw: Double, pitch: Double?)
+    /// A person is present in frame (any face or upper-body detection), used in `.person` mode.
+    case personPresent(viaFace: Bool, yaw: Double?, pitch: Double?)
     /// One or more faces found, but none facing the screen.
     case lookingAway(yaw: Double?, pitch: Double?)
-    /// The frame had no face in it (and lighting looked sufficient).
+    /// The frame had no face or person in it (and lighting looked sufficient).
     case noFace
-    /// The frame had no face and ambient luma was too dark to see clearly.
+    /// The frame had no detection and ambient luma was too dark to see clearly.
     case tooDark
     /// Another application is actively using the selected camera (e.g. a video call).
     case inUseByAnotherApp
@@ -44,6 +86,7 @@ enum AttentionCheckResult: Sendable, Equatable {
 struct PoseTestReading: Sendable, Equatable {
     enum Outcome: Sendable, Equatable {
         case facingScreen
+        case personPresent(viaFace: Bool)
         case lookingAway
         case noFace
         case tooDark
@@ -65,7 +108,10 @@ final class CameraSampler: @unchecked Sendable {
     /// ±0.78 rad ≈ ±45°: generous tilt tolerance since webcams sit above the display
     /// and reading the lower half of the screen angles the head downward.
     static let maxPitch: Double = 0.78
-    /// Minimum average Y-plane luma (0...255) before reporting low light when no face is found.
+    /// Minimum Vision confidence required for presence detections.
+    static let minFaceConfidenceForPerson: VNConfidence = 0.35
+    static let minHumanConfidenceForPerson: VNConfidence = 0.45
+    /// Minimum average Y-plane luma (0...255) before reporting low light when nothing is found.
     static let minLumaThreshold: Double = 22
     /// How long to let auto-exposure and white balance settle after the session starts.
     static let exposureSettleDelay: TimeInterval = 0.35
@@ -75,7 +121,7 @@ final class CameraSampler: @unchecked Sendable {
     /// streaming and to settle their exposure than the built-in camera.
     static let externalSettleDelay: TimeInterval = 0.8
     static let externalFrameTimeout: TimeInterval = 5.0
-    /// Number of frames to inspect before concluding nobody is looking.
+    /// Number of frames to inspect before concluding nobody is looking / present.
     static let maxBurstAttempts = 3
     /// Brief gap between burst frames when the first frame missed (e.g. mid-blink).
     static let burstRetryDelay: TimeInterval = 0.14
@@ -91,11 +137,12 @@ final class CameraSampler: @unchecked Sendable {
 
     // MARK: Public API
 
-    /// Captures up to `maxBurstAttempts` frames (stopping immediately on attention)
+    /// Captures up to `maxBurstAttempts` frames (stopping immediately on confirmation)
     /// and analyses them. Safe to call from any actor; the work happens on the
     /// private serial queue so calls never overlap.
     func check(
         cameraID: String? = nil,
+        target: DetectionTarget = .attention,
         maxYaw: Double = CameraSampler.maxYaw,
         maxPitch: Double = CameraSampler.maxPitch
     ) async -> AttentionCheckResult {
@@ -103,6 +150,7 @@ final class CameraSampler: @unchecked Sendable {
             workQueue.async {
                 continuation.resume(returning: self.performCheck(
                     cameraID: cameraID,
+                    target: target,
                     maxYaw: maxYaw,
                     maxPitch: maxPitch
                 ))
@@ -110,13 +158,14 @@ final class CameraSampler: @unchecked Sendable {
         }
     }
 
-    /// Runs a diagnostic check using the current camera & angle tolerance.
+    /// Runs a diagnostic check using the current camera, target, & angle tolerance.
     func testPose(
         cameraID: String? = nil,
+        target: DetectionTarget = .attention,
         maxYaw: Double = CameraSampler.maxYaw,
         maxPitch: Double = CameraSampler.maxPitch
     ) async -> PoseTestReading {
-        let result = await check(cameraID: cameraID, maxYaw: maxYaw, maxPitch: maxPitch)
+        let result = await check(cameraID: cameraID, target: target, maxYaw: maxYaw, maxPitch: maxPitch)
         return Self.reading(from: result)
     }
 
@@ -133,6 +182,7 @@ final class CameraSampler: @unchecked Sendable {
 
     private func performCheck(
         cameraID: String?,
+        target: DetectionTarget,
         maxYaw: Double,
         maxPitch: Double
     ) -> AttentionCheckResult {
@@ -204,7 +254,7 @@ final class CameraSampler: @unchecked Sendable {
 
         setActiveCollector(collector)
 
-        // Power the camera on, let exposure settle, then check up to 3 frames (early-exit on attention).
+        // Power the camera on, let exposure settle, then check up to 3 frames (early-exit on positive hit).
         session.startRunning()
         var bestResult: AttentionCheckResult = .unavailable("No frame received from camera")
 
@@ -219,10 +269,11 @@ final class CameraSampler: @unchecked Sendable {
                 break
             }
             guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { continue }
-            let result = analyze(pixelBuffer, maxYaw: maxYaw, maxPitch: maxPitch)
+            let result = analyze(pixelBuffer, target: target, maxYaw: maxYaw, maxPitch: maxPitch)
             bestResult = Self.preferResult(result, over: bestResult)
 
             if case .attention = result { break }
+            if case .personPresent = result { break }
             if case .unavailable = result { break }
             if collector.isCancelled {
                 bestResult = .cancelled
@@ -253,8 +304,8 @@ final class CameraSampler: @unchecked Sendable {
         over current: AttentionCheckResult
     ) -> AttentionCheckResult {
         switch (candidate, current) {
-        case (.attention, _): return candidate
-        case (_, .attention): return current
+        case (.attention, _), (.personPresent, _): return candidate
+        case (_, .attention), (_, .personPresent): return current
         case (.lookingAway, .noFace), (.lookingAway, .tooDark), (.lookingAway, .unavailable): return candidate
         case (.noFace, .tooDark), (.noFace, .unavailable): return candidate
         case (.tooDark, .unavailable): return candidate
@@ -266,38 +317,72 @@ final class CameraSampler: @unchecked Sendable {
 
     private func analyze(
         _ pixelBuffer: CVPixelBuffer,
+        target: DetectionTarget,
         maxYaw: Double,
         maxPitch: Double
     ) -> AttentionCheckResult {
-        let request = VNDetectFaceRectanglesRequest()
+        let faceRequest = VNDetectFaceRectanglesRequest()
         // Revision 3 reports yaw, pitch and roll (macOS 12+).
-        request.revision = VNDetectFaceRectanglesRequestRevision3
+        faceRequest.revision = VNDetectFaceRectanglesRequestRevision3
 
         let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up, options: [:])
-        do {
-            try handler.perform([request])
-        } catch {
-            return .unavailable("Vision error: \(error.localizedDescription)")
-        }
 
-        let faces = request.results ?? []
-        guard !faces.isEmpty else {
+        switch target {
+        case .attention:
+            do {
+                try handler.perform([faceRequest])
+            } catch {
+                return .unavailable("Vision error: \(error.localizedDescription)")
+            }
+
+            let faces = faceRequest.results ?? []
+            guard !faces.isEmpty else {
+                return Self.isLowLight(pixelBuffer) ? .tooDark : .noFace
+            }
+
+            var closest: (yaw: Double?, pitch: Double?)?
+            for face in faces {
+                let yaw = face.yaw?.doubleValue
+                let pitch = face.pitch?.doubleValue
+                if Self.isFacingScreen(face: face, yaw: yaw, pitch: pitch, maxYaw: maxYaw, maxPitch: maxPitch) {
+                    return .attention(yaw: yaw ?? 0, pitch: pitch)
+                }
+                // Remember the face closest to facing the screen, to show in the UI.
+                if closest == nil || abs(yaw ?? .infinity) < abs(closest?.yaw ?? .infinity) {
+                    closest = (yaw, pitch)
+                }
+            }
+            return .lookingAway(yaw: closest?.yaw, pitch: closest?.pitch)
+
+        case .person:
+            let humanRequest = VNDetectHumanRectanglesRequest()
+            humanRequest.revision = VNDetectHumanRectanglesRequestRevision2
+            humanRequest.upperBodyOnly = true
+
+            do {
+                try handler.perform([faceRequest, humanRequest])
+            } catch {
+                return .unavailable("Vision error: \(error.localizedDescription)")
+            }
+
+            // 1. Any face at any angle counts as a person present.
+            let faces = (faceRequest.results ?? []).filter { $0.confidence >= Self.minFaceConfidenceForPerson }
+            if let bestFace = faces.max(by: { $0.confidence < $1.confidence }) {
+                return .personPresent(
+                    viaFace: true,
+                    yaw: bestFace.yaw?.doubleValue,
+                    pitch: bestFace.pitch?.doubleValue
+                )
+            }
+
+            // 2. Otherwise accept an upper-body human detection (sideways, looking down, turned away).
+            let humans = (humanRequest.results ?? []).filter { $0.confidence >= Self.minHumanConfidenceForPerson }
+            if !humans.isEmpty {
+                return .personPresent(viaFace: false, yaw: nil, pitch: nil)
+            }
+
             return Self.isLowLight(pixelBuffer) ? .tooDark : .noFace
         }
-
-        var closest: (yaw: Double?, pitch: Double?)?
-        for face in faces {
-            let yaw = face.yaw?.doubleValue
-            let pitch = face.pitch?.doubleValue
-            if Self.isFacingScreen(face: face, yaw: yaw, pitch: pitch, maxYaw: maxYaw, maxPitch: maxPitch) {
-                return .attention(yaw: yaw ?? 0, pitch: pitch)
-            }
-            // Remember the face closest to facing the screen, to show in the UI.
-            if closest == nil || abs(yaw ?? .infinity) < abs(closest?.yaw ?? .infinity) {
-                closest = (yaw, pitch)
-            }
-        }
-        return .lookingAway(yaw: closest?.yaw, pitch: closest?.pitch)
     }
 
     static func isFacingScreen(
@@ -361,6 +446,12 @@ final class CameraSampler: @unchecked Sendable {
         case .attention(let yaw, let pitch):
             return PoseTestReading(
                 outcome: .facingScreen,
+                yawDegrees: degrees(yaw),
+                pitchDegrees: degrees(pitch)
+            )
+        case .personPresent(let viaFace, let yaw, let pitch):
+            return PoseTestReading(
+                outcome: .personPresent(viaFace: viaFace),
                 yawDegrees: degrees(yaw),
                 pitchDegrees: degrees(pitch)
             )

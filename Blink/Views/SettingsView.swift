@@ -27,7 +27,7 @@ struct SettingsView: View {
                 .tabItem { Label("Keep Awake", systemImage: "cup.and.saucer") }
                 .tag(SettingsTab.keepAwake)
             DetectionTab(controller: controller)
-                .frame(height: 700)
+                .frame(height: 750)
                 .tabItem { Label("Detection", systemImage: "eye") }
                 .tag(SettingsTab.detection)
             BatteryTab(controller: controller)
@@ -67,7 +67,9 @@ private struct GeneralTab: View {
             Section {
                 Toggle(isOn: $controller.isEnabled) {
                     Text("Attention Aware")
-                    Text("Keep the display awake while you're looking at it.")
+                    Text(controller.detectionTarget == .person
+                         ? "Keep the display awake while someone is in front of it."
+                         : "Keep the display awake while you're looking at it.")
                 }
                 .disabled(!controller.hasCompletedOnboarding)
 
@@ -385,6 +387,20 @@ private struct DetectionTab: View {
         Form {
             Section {
                 HStack(spacing: 10) {
+                    ForEach(DetectionTarget.allCases) { target in
+                        TargetCard(target: target, isSelected: controller.detectionTarget == target) {
+                            controller.detectionTarget = target
+                            lastPoseReading = nil
+                        }
+                    }
+                }
+                .padding(.vertical, 4)
+            } header: {
+                Text("What to detect")
+            }
+
+            Section {
+                HStack(spacing: 10) {
                     ForEach(DetectionMode.allCases) { mode in
                         ModeCard(mode: mode, isSelected: controller.detectionMode == mode) {
                             controller.detectionMode = mode
@@ -405,9 +421,11 @@ private struct DetectionTab: View {
             Section {
                 CameraPicker(controller: controller)
 
-                Picker("Head-angle tolerance", selection: $controller.headPoseTolerance) {
-                    ForEach(HeadPoseTolerance.allCases) { tolerance in
-                        Text(tolerance.title).tag(tolerance)
+                if controller.detectionTarget == .attention {
+                    Picker("Head-angle tolerance", selection: $controller.headPoseTolerance) {
+                        ForEach(HeadPoseTolerance.allCases) { tolerance in
+                            Text(tolerance.title).tag(tolerance)
+                        }
                     }
                 }
 
@@ -428,19 +446,23 @@ private struct DetectionTab: View {
                                 ProgressView()
                                     .controlSize(.small)
                             } else {
-                                Text("Test Pose")
+                                Text(controller.detectionTarget == .person ? "Test Detection" : "Test Pose")
                             }
                         }
                         .disabled(isTestingPose)
                     }
                 } label: {
-                    Text("Quick pose check")
-                    Text("Takes a single discarded frame to verify lighting and head angle.")
+                    Text(controller.detectionTarget == .person ? "Quick presence check" : "Quick pose check")
+                    Text(controller.detectionTarget == .person
+                         ? "Takes a single discarded frame to verify lighting and person detection."
+                         : "Takes a single discarded frame to verify lighting and head angle.")
                 }
             } header: {
                 Text("Camera & Sensitivity")
             } footer: {
-                Text("Automatic follows the camera macOS prefers (external webcam or Continuity Camera). Raise head-angle tolerance to Wide if your webcam sits off to the side on a multi-monitor setup.")
+                Text(controller.detectionTarget == .person
+                     ? "Automatic follows the camera macOS prefers (external webcam or Continuity Camera). Person Present detects any face or upper body — no need to look at the screen."
+                     : "Automatic follows the camera macOS prefers (external webcam or Continuity Camera). Raise head-angle tolerance to Wide if your webcam sits off to the side on a multi-monitor setup.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -467,14 +489,21 @@ private struct DetectionTab: View {
             Label("Looking\(angleNote)", systemImage: "checkmark.circle.fill")
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.green)
+        case .personPresent(let viaFace):
+            Label(viaFace ? "Person detected" : "Person detected (body)", systemImage: "checkmark.circle.fill")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.green)
         case .lookingAway:
             Label("Turned away\(angleNote)", systemImage: "arrow.turn.up.right")
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.orange)
         case .noFace:
-            Label("No face seen", systemImage: "eye.slash")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
+            Label(
+                controller.detectionTarget == .person ? "No person seen" : "No face seen",
+                systemImage: controller.detectionTarget == .person ? "person.slash" : "eye.slash"
+            )
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.secondary)
         case .tooDark:
             Label("Room too dark", systemImage: "moon.stars")
                 .font(.caption.weight(.medium))
@@ -519,7 +548,9 @@ private struct DetectionTab: View {
             Text("Timing")
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Blink waits, camera off, until about this long before your display would dim and sleep. It then takes one frame; if you're looking at the screen it restarts the sleep timer. macOS dims the display a little before it sleeps, so raise this if the screen dims before the check.")
+                Text(controller.detectionTarget == .person
+                     ? "Blink waits, camera off, until about this long before your display would dim and sleep. It then checks one burst; if someone is visible it restarts the sleep timer. macOS dims the display a little before it sleeps, so raise this if the screen dims before the check."
+                     : "Blink waits, camera off, until about this long before your display would dim and sleep. It then takes one frame; if you're looking at the screen it restarts the sleep timer. macOS dims the display a little before it sleeps, so raise this if the screen dims before the check.")
                 if controller.sleepTimeoutIsAssumed {
                     Text("Couldn't read your Mac's display sleep setting, so Blink is assuming 2 minutes. Pick the real value above.")
                         .foregroundStyle(Color.orange)
@@ -562,7 +593,7 @@ private struct DetectionTab: View {
                 step: 1
             )
             SecondsSlider(
-                title: "Look-away grace period",
+                title: controller.detectionTarget == .person ? "Away grace period" : "Look-away grace period",
                 symbol: "moon.zzz",
                 value: $controller.gracePeriod,
                 range: AttentionController.gracePeriodRange,
@@ -571,7 +602,9 @@ private struct DetectionTab: View {
         } header: {
             Text(controller.activePreset == nil ? "Timing (Custom)" : "Timing")
         } footer: {
-            Text("The camera stays off until there's been no input for the idle threshold. Then Blink takes one frame per poll interval, and the camera light flashes each time. Look away longer than the grace period and the display may sleep.")
+            Text(controller.detectionTarget == .person
+                 ? "The camera stays off until there's been no input for the idle threshold. Then Blink checks once per poll interval, and the camera light flashes each time. Step away longer than the grace period and the display may sleep."
+                 : "The camera stays off until there's been no input for the idle threshold. Then Blink takes one frame per poll interval, and the camera light flashes each time. Look away longer than the grace period and the display may sleep.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -659,7 +692,7 @@ private struct PrivacyTab: View {
             }
 
             Section("How your camera is used") {
-                PrivacyRow(symbol: "cpu", text: "Faces are detected on-device with Apple's Vision framework.")
+                PrivacyRow(symbol: "cpu", text: "Faces and presence are detected on-device with Apple's Vision framework.")
                 PrivacyRow(symbol: "externaldrive.badge.xmark", text: "Frames are never saved, recorded, or sent anywhere.")
                 PrivacyRow(symbol: "timer", text: "The camera runs for under half a second per check, only when you're idle.")
                 PrivacyRow(symbol: "lock.display", text: "No checks while your screen is locked or asleep.")

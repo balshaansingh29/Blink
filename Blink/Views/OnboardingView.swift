@@ -2,7 +2,7 @@
 //  OnboardingView.swift
 //  Blink
 //
-//  First-launch welcome flow: Welcome → How it works → Camera → Tune → Ready.
+//  First-launch welcome flow: Welcome → How it works → Camera → Tune → Mascot → Ready.
 //  Hosted in its own window by OnboardingWindowController.
 //
 
@@ -212,23 +212,31 @@ private struct HowItWorksPage: View {
                     FeatureRow(
                         symbol: "camera.aperture",
                         title: "One glance, just before sleep",
-                        message: "Shortly before your Mac would dim and sleep the display, Blink takes a single tiny frame and turns the camera straight off. The camera light flashes about once per sleep timeout, not constantly."
+                        message: "Shortly before your Mac would dim and sleep the display, Blink takes a single tiny burst and turns the camera straight off. The camera light flashes about once per sleep timeout, not constantly."
                     )
                     FeatureRow(
                         symbol: "moon.zzz",
-                        title: "Looking? Your screen stays on",
-                        message: "If you're facing the screen, Blink restarts the sleep timer. If not, your Mac dims and sleeps exactly as it normally would."
+                        title: controller.detectionTarget == .person
+                            ? "Nearby? Your screen stays on"
+                            : "Looking? Your screen stays on",
+                        message: controller.detectionTarget == .person
+                            ? "If someone is visible, Blink restarts the sleep timer. If not, your Mac dims and sleeps exactly as it normally would."
+                            : "If you're facing the screen, Blink restarts the sleep timer. If not, your Mac dims and sleeps exactly as it normally would."
                     )
                 } else {
                     FeatureRow(
                         symbol: "camera.aperture",
                         title: "A quick glance when you're idle",
-                        message: "After \(Int(controller.idleThreshold)) s without input, Blink takes one tiny frame every \(Int(controller.pollInterval)) s and turns the camera straight back off."
+                        message: "After \(Int(controller.idleThreshold)) s without input, Blink takes one tiny burst every \(Int(controller.pollInterval)) s and turns the camera straight back off."
                     )
                     FeatureRow(
                         symbol: "moon.zzz",
-                        title: "Look away and it lets go",
-                        message: "Look away for \(Int(controller.gracePeriod)) s and your Mac dims and sleeps exactly as it normally would."
+                        title: controller.detectionTarget == .person
+                            ? "Step away and it lets go"
+                            : "Look away and it lets go",
+                        message: controller.detectionTarget == .person
+                            ? "Once you're gone for \(Int(controller.gracePeriod)) s, your Mac dims and sleeps exactly as it normally would."
+                            : "Look away for \(Int(controller.gracePeriod)) s and your Mac dims and sleeps exactly as it normally would."
                     )
                 }
             }
@@ -258,7 +266,7 @@ private struct CameraPage: View {
 
             PageHeader(
                 title: "Allow camera access",
-                subtitle: "Blink checks for your face only after you've stopped typing, and only for a split second."
+                subtitle: "Blink checks only after you've stopped typing, and only for a split second."
             )
 
             VStack(alignment: .leading, spacing: 10) {
@@ -354,10 +362,10 @@ private struct TunePage: View {
     @Bindable var controller: AttentionController
 
     var body: some View {
-        VStack(spacing: 24) {
+        VStack(spacing: 16) {
             PageHeader(
                 title: "When should Blink look?",
-                subtitle: "Before sleep keeps the camera light quiet. You can change this, and fine-tune timings, in Settings anytime."
+                subtitle: "Before sleep keeps the camera light quiet. You can change any of this in Settings anytime."
             )
 
             HStack(spacing: 12) {
@@ -367,6 +375,30 @@ private struct TunePage: View {
                     }
                 }
             }
+
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("What to detect")
+                        .font(.headline)
+                    Text(controller.detectionTarget == .person
+                         ? "Keep awake whenever any person is visible — no need to look at the screen."
+                         : "Keep awake only while your face is turned toward the screen.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                Picker("", selection: $controller.detectionTarget) {
+                    ForEach(DetectionTarget.allCases) { target in
+                        Text(target.shortTitle).tag(target)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .frame(width: 170)
+            }
+            .padding(14)
+            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
             VStack(spacing: 12) {
                 Toggle(isOn: $controller.pauseOnLowPower) {

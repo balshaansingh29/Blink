@@ -11,14 +11,14 @@
 //      └─────┬──────┘ idle ≥ threshold
 //            ▼
 //      ┌────────────┐ every pollInterval: 1 frame → Vision
-//      │  Polling   │──── attention ────▶ hold IOPMAssertion ("Attention Confirmed")
-//      │ (duty-cyc.)│──── no attention ─▶ if holding: start grace timer;
+//      │  Polling   │──── confirmed ────▶ hold IOPMAssertion ("Attention Confirmed")
+//      │ (duty-cyc.)│──── missed ───────▶ if holding: start grace timer;
 //      └────────────┘                       grace expired → release assertion
 //
 //  Modes & Keep Awake:
 //   • Before sleep (default): the camera stays off until shortly before macOS
 //     would dim and sleep the display. One frame is taken; if the user is
-//     looking, the system idle timer is reset (IOPMAssertionDeclareUserActivity),
+//     looking (or present), the system idle timer is reset (IOPMAssertionDeclareUserActivity),
 //     so the camera light flashes about once per sleep timeout.
 //   • Continuous: the duty-cycled loop above, which holds an assertion.
 //   • Keep Awake (Caffeine / Amphetamine mode): manually for a set duration /
@@ -371,6 +371,7 @@ final class AttentionController {
         static let pauseOnBattery = "pauseOnBattery"
         static let onboardingComplete = "onboardingComplete"
         static let detectionMode = "detectionMode"
+        static let detectionTarget = "detectionTarget"
         static let leadTime = "leadTime"
         static let selectedCamera = "selectedCamera"
         static let sleepOverrideMinutes = "sleepOverrideMinutes"
@@ -436,6 +437,16 @@ final class AttentionController {
             persist(detectionMode.rawValue, Keys.detectionMode)
             releaseHold()
             resetSleepWindow()
+            lastPollAt = nil
+            settingsChanged()
+        }
+    }
+
+    /// What Vision detects during a check (looking at screen vs. any person present).
+    var detectionTarget: DetectionTarget {
+        didSet {
+            persist(detectionTarget.rawValue, Keys.detectionTarget)
+            lastCheckSummary = nil
             lastPollAt = nil
             settingsChanged()
         }
@@ -602,6 +613,7 @@ final class AttentionController {
             Keys.pauseOnBattery: false,
             Keys.onboardingComplete: false,
             Keys.detectionMode: DetectionMode.beforeSleep.rawValue,
+            Keys.detectionTarget: DetectionTarget.attention.rawValue,
             Keys.leadTime: 30.0,
             Keys.selectedCamera: Self.automaticCamera,
             Keys.sleepOverrideMinutes: 0,
@@ -625,6 +637,7 @@ final class AttentionController {
         pauseOnBattery = defaults.bool(forKey: Keys.pauseOnBattery)
         hasCompletedOnboarding = defaults.bool(forKey: Keys.onboardingComplete)
         detectionMode = DetectionMode(rawValue: defaults.string(forKey: Keys.detectionMode) ?? "") ?? .beforeSleep
+        detectionTarget = DetectionTarget(rawValue: defaults.string(forKey: Keys.detectionTarget) ?? "") ?? .attention
         leadTime = Self.clamp(defaults.double(forKey: Keys.leadTime), to: Self.leadTimeRange)
         selectedCameraID = defaults.string(forKey: Keys.selectedCamera) ?? Self.automaticCamera
         sleepOverrideMinutes = defaults.integer(forKey: Keys.sleepOverrideMinutes)
@@ -770,7 +783,7 @@ final class AttentionController {
         return keepAwakeMonitor.runningApps.filter { !existing.contains($0.bundleID) }
     }
 
-    /// Short human status, e.g. "Attention Confirmed".
+    /// Short human status, e.g. "Attention Confirmed" or "Person Present".
     var statusTitle: String {
         switch status {
         case .starting: return "Starting…"
@@ -788,9 +801,16 @@ final class AttentionController {
         case .userActive: return "User Active (Input)"
         case .idleMonitoring: return "Idle Monitoring"
         case .polling: return "Polling Camera"
-        case .attentionConfirmed: return "Attention Confirmed"
-        case .gracePeriod(let remaining): return "Look-Away Grace (\(remaining)s left)"
-        case .noAttention: return "No Attention - Display May Sleep"
+        case .attentionConfirmed:
+            return detectionTarget == .person ? "Person Present" : "Attention Confirmed"
+        case .gracePeriod(let remaining):
+            return detectionTarget == .person
+                ? "Presence Grace (\(remaining)s left)"
+                : "Look-Away Grace (\(remaining)s left)"
+        case .noAttention:
+            return detectionTarget == .person
+                ? "No Person - Display May Sleep"
+                : "No Attention - Display May Sleep"
         case .tooDark: return "Too Dark to See"
         case .cameraInUse: return "Camera In Use (Video Call)"
         case .displayAsleep: return "Display Asleep"
@@ -819,7 +839,10 @@ final class AttentionController {
             }
             return "\(joined) disabled. Camera stays off."
         case .cameraUnavailable(let reason): return reason
-        case .tooDark: return "Room seems too dark for a face check."
+        case .tooDark:
+            return detectionTarget == .person
+                ? "Room seems too dark for a presence check."
+                : "Room seems too dark for a face check."
         case .cameraInUse: return "Another app is using the camera, so Blink won't interrupt."
         case .userActive:
             return detectionMode == .continuous
@@ -920,10 +943,11 @@ final class AttentionController {
         }
     }
 
-    /// Captures a single diagnostic frame using the current camera & angle tolerance.
+    /// Captures a single diagnostic burst using the current camera, target, & angle tolerance.
     func runPoseTest() async -> PoseTestReading {
         await sampler.testPose(
             cameraID: resolvedCameraID,
+            target: detectionTarget,
             maxYaw: headPoseTolerance.maxYaw,
             maxPitch: headPoseTolerance.maxPitch
         )
@@ -1289,6 +1313,7 @@ final class AttentionController {
             triggerMascot(.peekingCheck, duration: 3.0)
             let result = await sampler.check(
                 cameraID: resolvedCameraID,
+                target: detectionTarget,
                 maxYaw: headPoseTolerance.maxYaw,
                 maxPitch: headPoseTolerance.maxPitch
             )
@@ -1409,7 +1434,7 @@ final class AttentionController {
     // MARK: Before-sleep mode
 
     /// Stay dark until shortly before macOS would dim and sleep the display,
-    /// then take one frame. If the user is looking, reset the system idle timer.
+    /// then take one check. If the user is looking (or present), reset the system idle timer.
     private func tickBeforeSleep(hidIdle: TimeInterval) async -> TimeInterval {
         // Typing or moving the mouse: camera off, nothing to extend.
         if hidIdle < Self.activeWindow {
@@ -1447,7 +1472,7 @@ final class AttentionController {
             return max(0.5, min(Self.watchPollCap, remaining))
         }
 
-        // In the pre-sleep window: a couple of frames at most, spaced apart.
+        // In the pre-sleep window: a couple of checks at most, spaced apart.
         guard windowChecks < Self.maxWindowChecks else {
             setStatus(.noAttention)
             return Self.pausedCheckInterval   // wait for the user to come back
@@ -1461,6 +1486,7 @@ final class AttentionController {
         triggerMascot(.peekingCheck, duration: 3.0)
         let result = await sampler.check(
             cameraID: resolvedCameraID,
+            target: detectionTarget,
             maxYaw: headPoseTolerance.maxYaw,
             maxPitch: headPoseTolerance.maxPitch
         )
@@ -1487,18 +1513,13 @@ final class AttentionController {
         switch result {
         case .attention(let yaw, let pitch):
             lastCheckSummary = "Last check: facing screen (\(Self.describe(yaw: yaw, pitch: pitch)))"
-            if assertion.declareUserActivity() {
-                addHeldSeconds(idleBeforeReset)
-                lastDeclaredAt = Self.uptime()
-                lastWindowCheckAt = nil
-                windowChecks = 0
-                isHoldingDisplayAwake = true
-                setStatus(.attentionConfirmed)
-                triggerMascot(.happyConfirmed, duration: 1.6)
-            } else {
-                windowChecks += 1
-                setStatus(.cameraUnavailable("Couldn't reset the display sleep timer"))
-            }
+            confirmBeforeSleep(idleBeforeReset: idleBeforeReset)
+
+        case .personPresent(let viaFace, let yaw, let pitch):
+            lastCheckSummary = viaFace
+                ? "Last check: person detected (\(Self.describe(yaw: yaw, pitch: pitch)))"
+                : "Last check: person detected (upper body)"
+            confirmBeforeSleep(idleBeforeReset: idleBeforeReset)
 
         case .lookingAway(let yaw, let pitch):
             lastCheckSummary = "Last check: face turned away (\(Self.describe(yaw: yaw, pitch: pitch)))"
@@ -1506,12 +1527,16 @@ final class AttentionController {
             windowCheckFailed(.noAttention)
 
         case .noFace:
-            lastCheckSummary = "Last check: no face detected"
+            lastCheckSummary = detectionTarget == .person
+                ? "Last check: no person detected"
+                : "Last check: no face detected"
             triggerMascot(.noAttention, duration: 1.6)
             windowCheckFailed(.noAttention)
 
         case .tooDark:
-            lastCheckSummary = "Last check: room too dark for face detection"
+            lastCheckSummary = detectionTarget == .person
+                ? "Last check: room too dark for person detection"
+                : "Last check: room too dark for face detection"
             triggerMascot(.tooDark, duration: 1.8)
             windowCheckFailed(.tooDark)
 
@@ -1530,6 +1555,21 @@ final class AttentionController {
 
         case .cancelled:
             break
+        }
+    }
+
+    private func confirmBeforeSleep(idleBeforeReset: TimeInterval) {
+        if assertion.declareUserActivity() {
+            addHeldSeconds(idleBeforeReset)
+            lastDeclaredAt = Self.uptime()
+            lastWindowCheckAt = nil
+            windowChecks = 0
+            isHoldingDisplayAwake = true
+            setStatus(.attentionConfirmed)
+            triggerMascot(.happyConfirmed, duration: 1.6)
+        } else {
+            windowChecks += 1
+            setStatus(.cameraUnavailable("Couldn't reset the display sleep timer"))
         }
     }
 
@@ -1569,13 +1609,13 @@ final class AttentionController {
         switch result {
         case .attention(let yaw, let pitch):
             lastCheckSummary = "Last check: facing screen (\(Self.describe(yaw: yaw, pitch: pitch)))"
-            graceStartedAt = nil
-            if beginHold() {
-                setStatus(.attentionConfirmed)
-                triggerMascot(.happyConfirmed, duration: 1.6)
-            } else {
-                setStatus(.cameraUnavailable("Couldn't create the display-sleep assertion"))
-            }
+            confirmContinuousHold()
+
+        case .personPresent(let viaFace, let yaw, let pitch):
+            lastCheckSummary = viaFace
+                ? "Last check: person detected (\(Self.describe(yaw: yaw, pitch: pitch)))"
+                : "Last check: person detected (upper body)"
+            confirmContinuousHold()
 
         case .lookingAway(let yaw, let pitch):
             lastCheckSummary = "Last check: face turned away (\(Self.describe(yaw: yaw, pitch: pitch)))"
@@ -1583,12 +1623,16 @@ final class AttentionController {
             noAttention(at: now, fallback: .noAttention)
 
         case .noFace:
-            lastCheckSummary = "Last check: no face detected"
+            lastCheckSummary = detectionTarget == .person
+                ? "Last check: no person detected"
+                : "Last check: no face detected"
             triggerMascot(.noAttention, duration: 1.6)
             noAttention(at: now, fallback: .noAttention)
 
         case .tooDark:
-            lastCheckSummary = "Last check: room too dark for face detection"
+            lastCheckSummary = detectionTarget == .person
+                ? "Last check: room too dark for person detection"
+                : "Last check: room too dark for face detection"
             triggerMascot(.tooDark, duration: 1.8)
             noAttention(at: now, fallback: .tooDark)
 
@@ -1607,6 +1651,16 @@ final class AttentionController {
 
         case .cancelled:
             break
+        }
+    }
+
+    private func confirmContinuousHold() {
+        graceStartedAt = nil
+        if beginHold() {
+            setStatus(.attentionConfirmed)
+            triggerMascot(.happyConfirmed, duration: 1.6)
+        } else {
+            setStatus(.cameraUnavailable("Couldn't create the display-sleep assertion"))
         }
     }
 

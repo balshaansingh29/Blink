@@ -34,7 +34,13 @@ struct MenuMood {
 }
 
 extension AttentionController {
+    private var detectionBadgeText: String {
+        detectionTarget == .person ? "\(detectionMode.title) · Person" : detectionMode.title
+    }
+
     var menuMood: MenuMood {
+        let isPersonMode = detectionTarget == .person
+
         switch status {
         case .keepAwake(.indefinite):
             return MenuMood(
@@ -80,28 +86,30 @@ extension AttentionController {
             )
         case .attentionConfirmed:
             return MenuMood(
-                headline: "I see you there",
-                subtitle: "Holding the screen bright while you read.",
-                badgeText: detectionMode.title,
+                headline: isPersonMode ? "You're still here" : "I see you there",
+                subtitle: isPersonMode
+                    ? "Keeping the screen bright while someone is nearby."
+                    : "Holding the screen bright while you read.",
+                badgeText: detectionBadgeText,
                 accentGradient: Self.holdingGradient,
                 accentColor: Color(red: 0.14, green: 0.78, blue: 0.56),
                 badgeShadow: .green,
-                symbol: "eye.fill",
-                shouldBlink: true,
+                symbol: isPersonMode ? "person.fill" : "eye.fill",
+                shouldBlink: !isPersonMode,
                 shouldPulse: true,
                 badgeValue: nil,
                 progress: nil
             )
         case .gracePeriod(let remaining):
             return MenuMood(
-                headline: "Still reading?",
+                headline: isPersonMode ? "Still nearby?" : "Still reading?",
                 subtitle: "Stepping back in \(remaining)s if you've wandered off.",
-                badgeText: detectionMode.title,
+                badgeText: detectionBadgeText,
                 accentGradient: Self.holdingGradient,
                 accentColor: Color(red: 0.14, green: 0.78, blue: 0.56),
                 badgeShadow: .green,
-                symbol: "eye.fill",
-                shouldBlink: true,
+                symbol: isPersonMode ? "person.fill" : "eye.fill",
+                shouldBlink: !isPersonMode,
                 shouldPulse: false,
                 badgeValue: "\(remaining)s",
                 progress: gracePeriod > 0 ? min(1, max(0, Double(remaining) / gracePeriod)) : nil
@@ -110,7 +118,7 @@ extension AttentionController {
             return MenuMood(
                 headline: "You've got the wheel",
                 subtitle: "Hands are moving, so my camera's fast asleep.",
-                badgeText: detectionMode.title,
+                badgeText: detectionBadgeText,
                 accentGradient: Theme.gradient,
                 accentColor: Theme.teal,
                 badgeShadow: Theme.indigo,
@@ -124,7 +132,7 @@ extension AttentionController {
             return MenuMood(
                 headline: "Resting my eyes",
                 subtitle: "Next quick peek in \(Self.formatCountdown(checkIn)) before sleep.",
-                badgeText: detectionMode.title,
+                badgeText: detectionBadgeText,
                 accentGradient: Theme.gradient,
                 accentColor: Theme.teal,
                 badgeShadow: Theme.indigo,
@@ -138,7 +146,7 @@ extension AttentionController {
             return MenuMood(
                 headline: "Keeping watch",
                 subtitle: "Quietly making sure your page doesn't fade.",
-                badgeText: detectionMode.title,
+                badgeText: detectionBadgeText,
                 accentGradient: Theme.gradient,
                 accentColor: Theme.teal,
                 badgeShadow: Theme.indigo,
@@ -151,12 +159,14 @@ extension AttentionController {
         case .polling:
             return MenuMood(
                 headline: "Quick peek…",
-                subtitle: "Checking if you're still looking at the screen.",
-                badgeText: detectionMode.title,
+                subtitle: isPersonMode
+                    ? "Checking if someone is in front of the screen."
+                    : "Checking if you're still looking at the screen.",
+                badgeText: detectionBadgeText,
                 accentGradient: Theme.gradient,
                 accentColor: Theme.teal,
                 badgeShadow: Theme.indigo,
-                symbol: "eye.fill",
+                symbol: isPersonMode ? "person.fill" : "eye.fill",
                 shouldBlink: false,
                 shouldPulse: true,
                 badgeValue: nil,
@@ -166,11 +176,11 @@ extension AttentionController {
             return MenuMood(
                 headline: "Nobody home",
                 subtitle: "Stepping aside — your Mac can sleep whenever it's ready.",
-                badgeText: detectionMode.title,
+                badgeText: detectionBadgeText,
                 accentGradient: Self.mutedGradient,
                 accentColor: .secondary,
                 badgeShadow: .clear,
-                symbol: "eye.slash",
+                symbol: isPersonMode ? "person.slash" : "eye.slash",
                 shouldBlink: false,
                 shouldPulse: false,
                 badgeValue: nil,
@@ -208,7 +218,7 @@ extension AttentionController {
             return MenuMood(
                 headline: "Sharing the shift",
                 subtitle: "Another app is keeping your screen awake right now.",
-                badgeText: detectionMode.title,
+                badgeText: detectionBadgeText,
                 accentGradient: Theme.gradient,
                 accentColor: Theme.teal,
                 badgeShadow: Theme.indigo,
@@ -222,7 +232,7 @@ extension AttentionController {
             return MenuMood(
                 headline: "Already wide awake",
                 subtitle: "Display sleep is set to Never — nothing for me to guard.",
-                badgeText: detectionMode.title,
+                badgeText: detectionBadgeText,
                 accentGradient: Theme.gradient,
                 accentColor: Theme.teal,
                 badgeShadow: Theme.indigo,
@@ -309,7 +319,9 @@ extension AttentionController {
         case .paused(.cameraDenied), .paused(.cameraRestricted):
             return MenuMood(
                 headline: "Blindfolded",
-                subtitle: "Grant camera permission so I can tell when you're reading.",
+                subtitle: isPersonMode
+                    ? "Grant camera permission so I can tell when you're nearby."
+                    : "Grant camera permission so I can tell when you're reading.",
                 badgeText: "Permission",
                 accentGradient: Self.warningGradient,
                 accentColor: .orange,
