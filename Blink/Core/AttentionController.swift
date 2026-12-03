@@ -158,6 +158,16 @@ enum MascotMood: Equatable, Sendable {
         case .waving: return "Hey there!"
         }
     }
+
+    /// True for unprompted idle/paused moods not tied to a camera peek or Keep Awake.
+    var isAmbientOnly: Bool {
+        switch self {
+        case .sleepyZzz, .curiousPeek, .waving:
+            return true
+        case .peekingCheck, .happyConfirmed, .noAttention, .tooDark, .caffeinated:
+            return false
+        }
+    }
 }
 
 enum MascotCharacter: String, CaseIterable, Identifiable, Sendable {
@@ -382,6 +392,7 @@ final class AttentionController {
         static let showMenuBarCountdown = "ui.showMenuBarCountdown"
         static let rightClickTogglesKeepAwake = "ui.rightClickTogglesKeepAwake"
         static let showNotchMascot = "ui.showNotchMascot"
+        static let mascotOnlyWhenPeekingOrCaffeinated = "ui.mascotOnlyWhenPeekingOrCaffeinated"
         static let selectedMascot = "ui.selectedMascot"
 
         // Daily stats persistence
@@ -490,6 +501,18 @@ final class AttentionController {
         didSet {
             persist(showNotchMascot, Keys.showNotchMascot)
             if !showNotchMascot { mascotCue = nil }
+        }
+    }
+
+    var mascotOnlyWhenPeekingOrCaffeinated: Bool {
+        didSet {
+            persist(mascotOnlyWhenPeekingOrCaffeinated, Keys.mascotOnlyWhenPeekingOrCaffeinated)
+            if mascotOnlyWhenPeekingOrCaffeinated,
+               let cue = mascotCue,
+               !cue.isPreview,
+               cue.mood.isAmbientOnly {
+                mascotCue = nil
+            }
         }
     }
 
@@ -622,6 +645,7 @@ final class AttentionController {
             Keys.showMenuBarCountdown: false,
             Keys.rightClickTogglesKeepAwake: true,
             Keys.showNotchMascot: true,
+            Keys.mascotOnlyWhenPeekingOrCaffeinated: false,
             Keys.selectedMascot: MascotCharacter.blinky.rawValue,
             Keys.keepAwakePreventScreenLock: true,
             Keys.keepAwakePreventSystemSleep: false,
@@ -647,6 +671,7 @@ final class AttentionController {
         showMenuBarCountdown = defaults.bool(forKey: Keys.showMenuBarCountdown)
         rightClickTogglesKeepAwake = defaults.bool(forKey: Keys.rightClickTogglesKeepAwake)
         showNotchMascot = defaults.bool(forKey: Keys.showNotchMascot)
+        mascotOnlyWhenPeekingOrCaffeinated = defaults.bool(forKey: Keys.mascotOnlyWhenPeekingOrCaffeinated)
         selectedMascot = MascotCharacter(rawValue: defaults.string(forKey: Keys.selectedMascot) ?? "") ?? .blinky
 
         keepAwakePreventScreenLock = defaults.bool(forKey: Keys.keepAwakePreventScreenLock)
@@ -960,6 +985,9 @@ final class AttentionController {
     private func triggerMascot(_ mood: MascotMood, duration: TimeInterval = 2.2, force: Bool = false) {
         guard showNotchMascot || force else { return }
         if !force {
+            if mascotOnlyWhenPeekingOrCaffeinated && mood.isAmbientOnly {
+                return
+            }
             let requiredInactivity = min(Self.activeWindow, idleThreshold)
             guard InputIdleMonitor.secondsSinceLastInput() >= requiredInactivity else { return }
             lastMascotAt = Self.uptime()
@@ -1201,11 +1229,13 @@ final class AttentionController {
         case .keepAwake(.trigger):
             triggerMascot(.caffeinated("AUTO"), duration: 2.6)
         case .paused:
+            guard !mascotOnlyWhenPeekingOrCaffeinated else { return }
             ambientCycleCount += 1
             if ambientCycleCount % 2 == 0 {
                 triggerMascot(.sleepyZzz, duration: 2.2)
             }
         default:
+            guard !mascotOnlyWhenPeekingOrCaffeinated else { return }
             ambientCycleCount += 1
             let mood: MascotMood
             switch ambientCycleCount % 3 {

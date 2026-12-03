@@ -19,7 +19,7 @@ struct SettingsView: View {
     var body: some View {
         TabView(selection: $environment.selectedSettingsTab) {
             GeneralTab(controller: controller, showWelcome: showWelcome)
-                .frame(height: 635)
+                .frame(height: 690)
                 .tabItem { Label("General", systemImage: "gearshape") }
                 .tag(SettingsTab.general)
             KeepAwakeTab(controller: controller)
@@ -117,7 +117,9 @@ private struct GeneralTab: View {
                     }
                 } label: {
                     Text("Notch mascot animations")
-                    Text("Your notch buddy peeks only during inactivity — on checks, Keep Awake, and ambient moments.")
+                    Text(controller.mascotOnlyWhenPeekingOrCaffeinated
+                         ? "Your notch buddy appears only during camera peeks and Keep Awake sessions."
+                         : "Your notch buddy peeks only during inactivity — on checks, Keep Awake, and ambient moments.")
                 }
 
                 if controller.showNotchMascot {
@@ -125,6 +127,11 @@ private struct GeneralTab: View {
                         ForEach(MascotCharacter.allCases) { character in
                             Text("\(character.name) (\(character.tagline))").tag(character)
                         }
+                    }
+
+                    Toggle(isOn: $controller.mascotOnlyWhenPeekingOrCaffeinated) {
+                        Text("Only when peeking or caffeinated")
+                        Text("Show only during camera checks and Keep Awake sessions — never pop out unprompted.")
                     }
                 }
             }

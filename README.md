@@ -17,7 +17,7 @@
   <img src="https://img.shields.io/badge/Updates-In--App%20Auto--Install-34C759?style=for-the-badge" alt="In-App Auto-Updater" />
 </p>
 
-**[⬇️ Download v1.2.1](https://github.com/balshaansingh29/Blink/releases/latest)** • **[⚡ Terminal Install](#-terminal-install)** • **[✨ Features](#-features)** • **[💡 Modes & Camera Light](#-modes-and-the-camera-light)** • **[🔧 How It Works](#-how-it-works)** • **[🔨 Build from Source](#-build-from-source)**
+**[⬇️ Download v1.2.2](https://github.com/balshaansingh29/Blink/releases/latest)** • **[⚡ Terminal Install](#-terminal-install)** • **[✨ Features](#-features)** • **[💡 Modes & Camera Light](#-modes-and-the-camera-light)** • **[🔧 How It Works](#-how-it-works)** • **[🔨 Build from Source](#-build-from-source)**
 
 </div>
 
@@ -69,7 +69,7 @@ git clone https://github.com/balshaansingh29/Blink.git && cd Blink && xcodebuild
 
 ## 📦 Manual Download
 
-1. Grab [**Blink-v1.2.1.dmg**](https://github.com/balshaansingh29/Blink/releases/download/v1.2.1/Blink-v1.2.1.dmg) (or [**Blink-v1.2.1.zip**](https://github.com/balshaansingh29/Blink/releases/download/v1.2.1/Blink-v1.2.1.zip)) from [GitHub Releases](https://github.com/balshaansingh29/Blink/releases/latest).
+1. Grab [**Blink-v1.2.2.dmg**](https://github.com/balshaansingh29/Blink/releases/download/v1.2.2/Blink-v1.2.2.dmg) (or [**Blink-v1.2.2.zip**](https://github.com/balshaansingh29/Blink/releases/download/v1.2.2/Blink-v1.2.2.zip)) from [GitHub Releases](https://github.com/balshaansingh29/Blink/releases/latest).
 2. Open the `.dmg` and drag **Blink.app** into your **Applications** folder.
 3. Launch **Blink** and sail through the friendly six-step Welcome Guide. 🎉
 
@@ -90,7 +90,7 @@ Blink checks GitHub Releases automatically on launch (and periodically in the ba
 | Feature | What It Does |
 |---|---|
 | 🧍 **Looking vs. Person Present** | Switch between **Looking at Screen** (face turned toward the display) and **Person Present** (any face angle or upper body via `VNDetectHumanRectanglesRequest`) in **Settings › Detection**, **Onboarding**, or the menu bar's **Detect** submenu. |
-| 🐾 **Notch Buddy Mascots** | Optional seamless `#000000` hardware-notch companion (**Blinky**, **Mochi**, **Pip**, **Boba**, or **Astro**) that peeks **only during inactivity** — on checks, Keep Awake (`caffeinated`), and idle moments, with live preview in Onboarding & Settings. |
+| 🐾 **Notch Buddy Mascots** | Optional seamless `#000000` hardware-notch companion (**Blinky**, **Mochi**, **Pip**, **Boba**, or **Astro**) that peeks **only during inactivity** — on checks, Keep Awake (`caffeinated`), and idle moments (or enable **Only when peeking or caffeinated** in **Settings › General** / **Onboarding** to hide unprompted idle peeks), with live preview in Onboarding & Settings. |
 | 👁️ **Interactive Menu Bar** | Built directly on AppKit `NSStatusItem` (`LSUIElement`, stable `autosaveName`, full Accessibility support) for **Hidden Bar**, **Ice**, and **Bartender**. Features stay-open **Keep Awake** duration pills & `+15m` extend, optional live countdown beside the icon, right-click quick toggle, icon style presets (`Dynamic`, `Always Eye`, `Always Cup`), and daily stats. |
 | ☕ **Keep Awake & Smart Triggers** | Hold your display awake and prevent screen lock indefinitely or for a chosen duration (`15 m – 5 h` or custom), optionally prevent system idle sleep, auto-end on low battery, one-click **Snooze 1h / Resume**, and auto-activate on AC power, external displays, or running apps. |
 | 🎯 **Smart Pose & Call Guard** | 3-frame smart burst capture (`640×480`), configurable **Strict / Standard / Wide** viewing angles with an in-app **Test Pose / Test Detection** calibrator, active video-call guard (never interrupts FaceTime/Zoom), and low-light awareness. |

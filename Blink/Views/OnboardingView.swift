@@ -440,13 +440,13 @@ private struct MascotPage: View {
     @Bindable var controller: AttentionController
 
     var body: some View {
-        VStack(spacing: 18) {
+        VStack(spacing: 14) {
             PageHeader(
                 title: "Meet your notch buddy",
                 subtitle: "A tiny companion can peek from your notch when you\u{2019}re inactive \u{2014} on checks, Keep Awake, and idle moments."
             )
 
-            VStack(spacing: 14) {
+            VStack(spacing: 12) {
                 Toggle(isOn: $controller.showNotchMascot.animation(.snappy)) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Show notch mascot")
@@ -461,7 +461,20 @@ private struct MascotPage: View {
                 if controller.showNotchMascot {
                     Divider()
 
-                    VStack(alignment: .leading, spacing: 10) {
+                    Toggle(isOn: $controller.mascotOnlyWhenPeekingOrCaffeinated) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Only when peeking or caffeinated")
+                                .font(.subheadline.weight(.semibold))
+                            Text("Hide unprompted idle peeks — show only on camera checks and Keep Awake.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .toggleStyle(.switch)
+
+                    Divider()
+
+                    VStack(alignment: .leading, spacing: 8) {
                         Text("Choose your buddy")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.secondary)
@@ -504,7 +517,7 @@ private struct MascotPage: View {
                     .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
-            .padding(16)
+            .padding(14)
             .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .animation(.spring(response: 0.35, dampingFraction: 0.85), value: controller.showNotchMascot)
 
